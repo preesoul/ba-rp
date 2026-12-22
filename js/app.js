@@ -633,6 +633,17 @@ $("btn-key").onclick = openSettings;
 $("set-cancel").onclick = () => $("dlg-settings").close();
 $("btn-about").onclick = () => $("dlg-about").showModal();
 $("btn-menu").onclick = () => $("app").classList.toggle("menu");
+// On a phone the list lies over the chat: a tap anywhere outside it puts it away, and does nothing else.
+$("main").addEventListener(
+  "click",
+  (e) => {
+    if (!$("app").classList.contains("menu") || e.target.closest("#btn-menu")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    $("app").classList.remove("menu");
+  },
+  true,
+);
 $("btn-stop").onclick = () => state.abort?.abort();
 
 $("set-save").onclick = () => {
