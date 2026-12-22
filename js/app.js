@@ -70,7 +70,7 @@ function traceHtml(tools) {
   const items = tools
     .map((t) => {
       const args = Object.values(t.input || {}).filter(Boolean).join(" / ");
-      return `<li>${TOOL_LABEL[t.name] || escapeHtml(t.name)} <code>${escapeHtml(args)}</code> ${escapeHtml(t.summary || "")}</li>`;
+      return `<li>${(Object.hasOwn(TOOL_LABEL, t.name) && TOOL_LABEL[t.name]) || escapeHtml(t.name)} <code>${escapeHtml(args)}</code> ${escapeHtml(t.summary || "")}</li>`;
     })
     .join("");
   return `<details class="trace"><summary>자료 조회 ${tools.length}건</summary><ul>${items}</ul></details>`;
@@ -380,6 +380,10 @@ $("char-school").onchange = drawCharList;
 $("btn-settings").onclick = openSettings;
 $("btn-key").onclick = openSettings;
 $("set-cancel").onclick = () => $("dlg-settings").close();
+$("set-forget").onclick = () => {
+  data.forgetKey();
+  $("set-forget-note").textContent = "지웠습니다. 다음에 열 때 비밀번호를 다시 묻습니다.";
+};
 $("btn-about").onclick = () => $("dlg-about").showModal();
 $("btn-menu").onclick = () => $("app").classList.toggle("menu");
 $("btn-stop").onclick = () => state.abort?.abort();
@@ -497,7 +501,7 @@ async function start() {
     await data.loadAll((done, total) => (status.textContent = `자료 받는 중 ${done}/${total}`));
     status.textContent = `자료 준비됨 · 캐릭터 ${meta.chars.length}명`;
   } catch (err) {
-    status.textContent = `자료를 받지 못했습니다: ${err.message}`;
+    status.textContent = `자료를 받지 못했습니다: ${err.message}. 새로고침해 주세요.`;
   }
 }
 start();

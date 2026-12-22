@@ -36,7 +36,8 @@ const hasThinking = (messages) =>
   messages.some((m) => Array.isArray(m.content) && m.content.some(isThinking));
 
 // A 400 that is about replayed thinking blocks, as opposed to any other 400.
-const aboutThinking = (err) => /thinking|signature|prefix/i.test(err.message || "");
+// The API's own wording is read, not the SDK's message, which also carries the request path.
+const aboutThinking = (err) => /thinking|signature|prefix/i.test(err.error?.error?.message ?? err.message ?? "");
 
 /**
  * Drops every thinking block: the one-time recovery when the API rejects

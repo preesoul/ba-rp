@@ -48,6 +48,7 @@ async function keyFits(candidate) {
 
 /** Finds out whether the data is locked. -> {locked} */
 export async function init() {
+  if (!globalThis.crypto?.subtle) throw new Error("이 주소에서는 자료를 풀 수 없습니다 (https 주소로 열어 주세요)");
   const res = await fetch(new URL("pack.json", BASE));
   if (res.status === 404) return { locked: false };
   if (!res.ok) throw new Error(`pack.json: ${res.status}`);
@@ -191,11 +192,15 @@ export function resolveSpeakers(who) {
     const byWord = chars.filter((c) => c.en.toLowerCase().split(" ").includes(lower));
     if (byWord.length === 1) char = byWord[0];
   }
-  if (char) return index.speakerId.has(char.given) ? [index.speakerId.get(char.given)] : [];
+  if (char) {
+    // The scripts label most characters by given name, a few by the whole name.
+    const label = [char.given, char.ko, char.en].find((n) => n && index.speakerId.has(n));
+    return label ? [index.speakerId.get(label)] : [];
+  }
   // Not a character: a mob or a group, matched as a whole word of the label (불량배 -> 불량배A, 불량배 B).
   const ids = [];
   store.meta.speakers.forEach((name, i) => {
-    if (name.startsWith(q) && !/[가-힣]/.test(name.charAt(q.length))) ids.push(i);
+    if (name.startsWith(q) && !/[가-힣A-Za-z]/.test(name.charAt(q.length))) ids.push(i);
   });
   return ids.slice(0, 20);
 }
