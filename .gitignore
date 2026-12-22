@@ -1,0 +1,7 @@
+# Local only: the build scripts, their inputs and reports, and the test server.
+/tools/
+/build/
+node_modules/
+# The plain data never goes up: only data/pack.json and data/*.bin do.
+/data/*.json
+!/data/pack.json

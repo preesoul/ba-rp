@@ -1,0 +1,17 @@
+{
+ "v": 2,
+ "check": "UImJ2KyYAhJ+uRDhfF9hYxCxwRqZWBVJTSuHjG1tjZ422T0=",
+ "files": {
+  "lines-0.json": "lines-0.bin",
+  "lines-1.json": "lines-1.bin",
+  "meta.json": "meta.bin",
+  "voices.json": "voices.bin",
+  "wiki.json": "wiki.bin"
+ },
+ "wrap": {
+  "kdf": "PBKDF2-SHA256",
+  "rounds": 2000000,
+  "salt": "s/i2H8ETFFnepRyZAn91/Q==",
+  "key": "bkVSLTLy8c13NSWV3AMeZ1bpmK3v2hVhOWCwICcz3sXKa1IeZkCi3NTL54XKC96Ztmc3rh01/aPe0NMN"
+ }
+}

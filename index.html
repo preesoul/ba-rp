@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>키보토스 대화</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <header>
+      <h1>키보토스 대화</h1>
+      <button id="btn-new" class="primary">새 대화</button>
+    </header>
+    <ul id="sessions"></ul>
+    <footer>
+      <div id="data-status"></div>
+      <div class="row">
+        <button id="btn-settings">설정</button>
+        <button id="btn-about">정보</button>
+      </div>
+    </footer>
+  </aside>
+
+  <main id="main">
+    <header id="chat-head">
+      <button id="btn-menu" aria-label="대화 목록">☰</button>
+      <div class="titles">
+        <div id="chat-title"></div>
+        <div id="chat-sub"></div>
+      </div>
+      <button id="btn-regen" title="마지막 답을 지우고 다시 받습니다">다시 생성</button>
+      <button id="btn-undo" title="마지막으로 주고받은 한 쌍을 지웁니다">되돌리기</button>
+    </header>
+    <div id="log"></div>
+    <div id="empty">
+      <p>캐릭터를 골라 새 대화를 시작하세요.</p>
+      <p id="empty-key" hidden>먼저 <button id="btn-key" class="link">설정</button>에서 API 키를 넣어야 합니다.</p>
+    </div>
+    <form id="composer" hidden>
+      <textarea id="input" rows="1" placeholder="메시지 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+      <button id="btn-send" class="primary" type="submit">보내기</button>
+      <button id="btn-stop" type="button" hidden>중단</button>
+    </form>
+  </main>
+</div>
+
+<dialog id="dlg-new">
+  <form method="dialog" id="form-new">
+    <h2>새 대화</h2>
+    <div class="row">
+      <input id="char-filter" type="search" placeholder="이름으로 찾기 (한글, 영문)" autocomplete="off">
+      <select id="char-school"></select>
+    </div>
+    <div id="char-list" role="listbox"></div>
+    <div id="char-picked"></div>
+    <label>내 호칭
+      <input id="new-user" type="text" value="선생님" maxlength="30">
+    </label>
+    <label>내 캐릭터 설정 (비워도 됨)
+      <textarea id="new-note" rows="2" placeholder="선생님이 아닌 다른 인물로 대화할 때 적습니다."></textarea>
+    </label>
+    <label>상황 (비워도 됨)
+      <textarea id="new-scene" rows="2" placeholder="예: 방과 후, 샬레 사무실. 당번으로 온 날."></textarea>
+    </label>
+    <label class="check"><input id="new-first" type="checkbox"> 캐릭터가 먼저 말 걸기</label>
+    <div class="row end">
+      <button value="cancel" type="button" id="new-cancel">취소</button>
+      <button id="new-create" class="primary" type="button" disabled>시작</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-unlock">
+  <form method="dialog" id="form-unlock">
+    <h2>비밀번호</h2>
+    <p>이 페이지의 자료는 암호화되어 있습니다. 비밀번호를 넣으면 이 브라우저에서 풀어 씁니다.</p>
+    <label>비밀번호
+      <input id="unlock-pass" type="password" autocomplete="current-password" spellcheck="false" required>
+    </label>
+    <label class="check"><input id="unlock-keep" type="checkbox" checked> 이 기기에서 기억하기</label>
+    <p id="unlock-note" class="warn" hidden></p>
+    <div class="row end">
+      <button id="unlock-go" class="primary" type="submit">열기</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-settings">
+  <form method="dialog" id="form-settings">
+    <h2>설정</h2>
+    <label>Anthropic API 키
+      <input id="set-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-...">
+      <small>키는 이 브라우저에만 저장되고, 대화할 때 Anthropic API로만 전송됩니다. 공용 컴퓨터에서는 넣지 마세요.</small>
+    </label>
+    <label>모델
+      <div class="row">
+        <select id="set-model"></select>
+        <button id="set-models" type="button">목록 불러오기</button>
+      </div>
+      <small id="set-models-note"></small>
+    </label>
+    <label>생각 깊이
+      <select id="set-effort">
+        <option value="low">낮음 (빠르고 저렴)</option>
+        <option value="medium">보통</option>
+        <option value="high">높음</option>
+      </select>
+    </label>
+    <label class="check"><input id="set-fallback" type="checkbox"> 모델이 답을 거절하면 다른 모델로 이어 받기</label>
+    <details>
+      <summary>고급</summary>
+      <label>API 주소 (비우면 기본값)
+        <input id="set-base" type="url" placeholder="https://api.anthropic.com">
+      </label>
+    </details>
+    <div class="row end">
+      <button type="button" id="set-cancel">취소</button>
+      <button type="button" id="set-save" class="primary">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-about">
+  <form method="dialog">
+    <h2>정보</h2>
+    <p>블루 아카이브 캐릭터와 대화하는 개인용 비공식 팬 페이지입니다. 넥슨게임즈, 넥슨, Yostar와 관계가 없으며 공식 서비스가 아닙니다.</p>
+    <p>대화는 사용자가 넣은 API 키로 Anthropic의 Claude가 만듭니다. 대화 기록은 이 브라우저에만 저장됩니다.</p>
+    <h3>자료 출처</h3>
+    <ul>
+      <li>게임 대사: 블루 아카이브 한국어판의 스토리와 음성 대사. 저작권은 원저작자에게 있습니다.</li>
+      <li>설정 문서: 팬이 만든 영문 위키 <a href="https://github.com/f1yingbanana/kazusa-cute-and-funny-world-of-kivotos" target="_blank" rel="noopener">Cute and Funny World of Kivotos</a>. 일부는 팬이 덧붙인 설정입니다.</li>
+      <li>API 클라이언트: <a href="https://github.com/anthropics/anthropic-sdk-typescript" target="_blank" rel="noopener">Anthropic TypeScript SDK</a> (Apache-2.0).</li>
+    </ul>
+    <p id="about-counts"></p>
+    <div class="row end"><button class="primary">닫기</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
