@@ -27,6 +27,7 @@
   <main id="main">
     <header id="chat-head">
       <button id="btn-menu" aria-label="대화 목록">☰</button>
+      <span id="chat-face"></span>
       <div class="titles">
         <div id="chat-title"></div>
         <div id="chat-sub"></div>
@@ -56,14 +57,13 @@
     </div>
     <div id="char-list" role="listbox"></div>
     <div id="char-picked"></div>
-    <label>내 호칭
-      <input id="new-user" type="text" value="선생님" maxlength="30">
+    <label>선생님 이름 (비워도 됨)
+      <input id="new-teacher" type="text" maxlength="30" placeholder="비우면 이름 없이 '선생님'">
+      <small>나는 항상 선생님입니다. 이름을 넣으면 선생님의 이름만 그렇게 정해집니다.</small>
     </label>
-    <label>내 캐릭터 설정 (비워도 됨)
-      <textarea id="new-note" rows="2" placeholder="선생님이 아닌 다른 인물로 대화할 때 적습니다."></textarea>
-    </label>
-    <label>상황 (비워도 됨)
-      <textarea id="new-scene" rows="2" placeholder="예: 방과 후, 샬레 사무실. 당번으로 온 날."></textarea>
+    <label>상황 설정 (비워도 됨)
+      <textarea id="new-scene" rows="7" placeholder="자유롭게, 길게 써도 됩니다. 예:&#10;- 언제, 어디: 기말고사가 끝난 금요일 저녁, 비 오는 트리니티 뒷골목 디저트 가게&#10;- 직전까지 있었던 일: 낮에 크게 다투고 헤어졌다&#10;- 둘의 관계와 지금 기분: 서로 먼저 사과하기 싫어하는 중&#10;- 흘러갔으면 하는 방향, 넣고 싶은 사건, 피하고 싶은 것"></textarea>
+      <small>여기 적은 내용은 이 대화 안에서 기정사실로 취급됩니다. 원작과 다르면 이 설정이 우선합니다. <button id="new-scene-last" class="link" type="button" hidden>직전 설정 불러오기</button></small>
     </label>
     <label class="check"><input id="new-first" type="checkbox"> 캐릭터가 먼저 말 걸기</label>
     <div class="row end">
@@ -109,6 +109,23 @@
         <option value="high">높음</option>
       </select>
     </label>
+    <label>답 길이
+      <select id="set-length">
+        <option value="short">짧게 (한두 문단)</option>
+        <option value="normal">보통 (한 문단에서 네 문단)</option>
+        <option value="long">길게 (세 문단에서 여섯 문단)</option>
+        <option value="xlong">아주 길게 (소설처럼 여섯 문단 이상)</option>
+      </select>
+    </label>
+    <label>수위
+      <select id="set-tone">
+        <option value="standard">기본 (어두운 전개도 순화 없이)</option>
+        <option value="high">높음 (폭력, 잔혹, 욕설을 구체적으로, 암전 없이)</option>
+      </select>
+      <small>답 길이와 수위는 새 대화에 바로 적용되고, 진행 중인 대화에는 다음 메시지부터 적용됩니다. 장면이 어디까지 갈지는 쓰는 사람이 정하고, 연애, 농담, 스킨십은 어느 설정에서도 가리지 않습니다. 학생의 노골적인 성적 묘사(성행위, 선정적 묘사)만 어느 설정에서도 쓰지 않습니다.</small>
+    </label>
+    <label class="check"><input id="set-thinking" type="checkbox"> 모델의 생각 요약 보기</label>
+    <small>답 위에 접힌 줄로 나옵니다. 모델이 무엇을 피하려 했는지 확인할 때 씁니다. 모델이 스스로 빼거나 누그러뜨린 대목은 답 끝에 [가림: …] 줄로 표시하게 되어 있습니다.</small>
     <label class="check"><input id="set-fallback" type="checkbox"> 모델이 답을 거절하면 다른 모델로 이어 받기</label>
     <details>
       <summary>고급</summary>

@@ -1,7 +1,8 @@
 // The page: sessions, the chat log, the dialogs.
 
 import * as data from "./data.js";
-import { buildSystem } from "./prompt.js";
+import { buildSystem, directorNote } from "./prompt.js";
+import FACES from "./faces.js";
 import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +20,11 @@ const state = {
     apiKey: "",
     model: DEFAULT_MODEL,
     effort: "medium",
+    length: "normal",
+    tone: "standard",
+    teacherName: "",
+    lastScenario: "",
+    showThinking: true,
     fallbacks: true,
     baseURL: "",
     models: DEFAULT_MODELS,
@@ -59,8 +65,53 @@ const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt
 function format(text) {
   return escapeHtml(text.trim())
     .split(/\n{2,}/)
-    .map((p) => `<p>${p.replace(/\*([^*\n]+)\*/g, "<em>$1</em>").replace(/\n/g, "<br>")}</p>`)
+    .map((p) => {
+      // The model's own report that it held something back.
+      const held = /^\[가림[:：]/.test(p) ? ' class="held"' : "";
+      return `<p${held}>${p.replace(/\*([^*\n]+)\*/g, "<em>$1</em>").replace(/\n/g, "<br>")}</p>`;
+    })
     .join("");
+}
+
+function thoughtHtml(thoughts) {
+  const text = thoughts.join("\n\n").trim();
+  if (!text) return "";
+  return `<details class="trace think"><summary>생각 요약</summary><div>${escapeHtml(text).replace(/\n/g, "<br>")}</div></details>`;
+}
+
+/** A character's face, or the first letter of the name where there is no picture. */
+function faceHtml(charId, name) {
+  if (FACES.has(charId)) return `<img class="face" src="img/face/${encodeURIComponent(charId)}.webp" alt="" loading="lazy">`;
+  return `<span class="face none">${escapeHtml([...(name || "?")].find((ch) => ch.trim()) || "?")}</span>`;
+}
+
+// A message can end with a note that changes the session's options. It is
+// part of what the model reads, and is shown apart from what the user typed.
+const NOTE_TAIL = /\n\n(\(연출 지시\. [^\n]*\))$/;
+const splitNote = (text) => {
+  const m = NOTE_TAIL.exec(text);
+  return m ? [text.slice(0, m.index), m[1]] : [text, ""];
+};
+/** Message `i` as [what the user typed, the note the page added]. Only notes the page added are split off. */
+const parts = (s, i) => (s.notes?.[i] ? splitNote(s.messages[i].content) : [s.messages[i].content, ""]);
+
+/** The options a session is running with: those it began with, then every change announced since. */
+function appliedOpts(s) {
+  let opts = { length: "normal", tone: "standard", ...s.opts };
+  for (const key of Object.keys(s.notes || {}).map(Number).sort((a, b) => a - b)) {
+    if (key < s.messages.length) opts = { ...opts, ...s.notes[key] };
+  }
+  return opts;
+}
+
+/** `text` with a note added when the settings differ from what the session runs with. Records the change at `index`. */
+function withNote(s, text, index) {
+  const now = { length: state.settings.length, tone: state.settings.tone };
+  delete s.notes?.[index];
+  const note = directorNote(appliedOpts(s), now);
+  if (!note) return text;
+  (s.notes ??= {})[index] = now;
+  return `${text}\n\n${note}`;
 }
 
 const TOOL_LABEL = { search_lore: "설정 검색", read_lore: "설정 읽기", search_lines: "대사 검색", read_scene: "장면 읽기" };
@@ -83,14 +134,17 @@ function turns(session) {
   session.messages.forEach((m, i) => {
     if (m.role === "user" && typeof m.content === "string") {
       bot = null;
-      out.push({ kind: /^\(.*\)$/s.test(m.content.trim()) ? "note" : "user", text: m.content });
+      const [text, note] = parts(session, i);
+      out.push({ kind: /^\(.*\)$/s.test(text.trim()) ? "note" : "user", text });
+      if (note) out.push({ kind: "note", text: note });
       return;
     }
     if (m.role !== "assistant") return;
-    if (!bot) out.push((bot = { kind: "bot", texts: [], tools: [], end: i }));
+    if (!bot) out.push((bot = { kind: "bot", texts: [], tools: [], thoughts: [], end: i }));
     bot.end = i;
     for (const block of m.content) {
       if (block.type === "text" && block.text.trim()) bot.texts.push(block.text);
+      if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()) bot.thoughts.push(block.thinking);
       if (block.type === "tool_use") {
         bot.tools.push({ name: block.name, input: block.input, summary: session.trace?.[block.id] });
       }
@@ -99,8 +153,11 @@ function turns(session) {
   return out;
 }
 
-function botHtml(name, texts, tools, extra = "") {
-  return `<div class="who">${escapeHtml(name)}</div>${traceHtml(tools)}<div class="body">${format(texts.join("\n\n"))}</div>${extra}`;
+function botHtml(s, texts, tools, extra = "", thoughts = []) {
+  return (
+    `${faceHtml(s.charId, s.name)}<div class="col"><div class="who">${escapeHtml(s.name)}</div>${thoughtHtml(thoughts)}${traceHtml(tools)}` +
+    `<div class="body">${format(texts.join("\n\n"))}</div>${extra}</div>`
+  );
 }
 
 function usageLine(u) {
@@ -117,10 +174,15 @@ function renderChat() {
   if (!s) {
     $("chat-title").textContent = "";
     $("chat-sub").textContent = "";
+    $("chat-face").innerHTML = "";
     return;
   }
   $("chat-title").textContent = s.name;
-  $("chat-sub").textContent = [s.userName !== TEACHER ? `상대: ${s.userName}` : "", s.scenario].filter(Boolean).join(" · ");
+  $("chat-face").innerHTML = faceHtml(s.charId, s.name);
+  // Sessions from before the user was fixed as Sensei could name another character.
+  const who = s.teacherName ? `선생님: ${s.teacherName}` : s.userName && s.userName !== TEACHER ? `상대: ${s.userName}` : "";
+  $("chat-sub").textContent = [who, (s.scenario || "").replace(/\s+/g, " ")].filter(Boolean).join(" · ");
+  $("chat-sub").title = s.scenario || "";
   const log = $("log");
   log.innerHTML = "";
   for (const t of turns(s)) {
@@ -129,7 +191,7 @@ function renderChat() {
     if (t.kind === "bot") {
       const u = s.usage?.[t.end];
       const warn = u?.note ? `<div class="warn">${escapeHtml(u.note)}</div>` : "";
-      el.innerHTML = botHtml(s.name, t.texts, t.tools, warn + usageLine(u));
+      el.innerHTML = botHtml(s, t.texts, t.tools, warn + usageLine(u), t.thoughts);
     } else {
       el.innerHTML = format(t.text);
     }
@@ -158,7 +220,7 @@ function renderSessions() {
     const li = document.createElement("li");
     li.className = s === state.current ? "on" : "";
     const when = new Date(s.updated).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-    li.innerHTML = `<div class="name"><b>${escapeHtml(s.name)}</b><span>${when}</span></div><button class="del" title="대화 지우기">✕</button>`;
+    li.innerHTML = `${faceHtml(s.charId, s.name)}<div class="name"><b>${escapeHtml(s.name)}</b><span>${when}</span></div><button class="del" title="대화 지우기">✕</button>`;
     li.querySelector(".name").onclick = () => openSession(s);
     li.querySelector(".del").onclick = async (e) => {
       e.stopPropagation();
@@ -196,7 +258,7 @@ async function send(text) {
   const s = state.current;
   if (!s || state.busy) return;
   if (!state.settings.apiKey) return openSettings();
-  if (text !== null) s.messages.push({ role: "user", content: text });
+  if (text !== null) s.messages.push({ role: "user", content: withNote(s, text, s.messages.length) });
   state.busy = true;
   state.abort = new AbortController();
   renderChat();
@@ -205,10 +267,11 @@ async function send(text) {
   live.className = "msg bot";
   $("log").append(live);
   const tools = [];
+  let thought = "";
   let shown = "";
   let status = "생각하는 중…";
   const draw = () => {
-    live.innerHTML = botHtml(s.name, shown ? [shown] : [], tools, `<div class="status">${status}</div>`);
+    live.innerHTML = botHtml(s, shown ? [shown] : [], tools, `<div class="status">${status}</div>`, thought ? [thought] : []);
     $("log").scrollTop = $("log").scrollHeight;
   };
   draw();
@@ -220,6 +283,7 @@ async function send(text) {
       model: state.settings.model,
       effort: state.settings.effort,
       fallbacks: state.settings.fallbacks,
+      showThinking: state.settings.showThinking,
       system: s.system,
       messages: s.messages,
       signal: state.abort.signal,
@@ -228,6 +292,9 @@ async function send(text) {
           status = n ? "찾은 자료를 읽는 중…" : "생각하는 중…";
           draw();
         },
+        thinking: (delta) => {
+          thought += delta;
+        },
         text: (delta) => {
           shown += delta;
           status = "";
@@ -235,6 +302,7 @@ async function send(text) {
         },
         reset: () => {
           shown = "";
+          thought = "";
           draw();
         },
         tool: (t) => {
@@ -271,6 +339,9 @@ const lastUserIndex = (s) => s.messages.findLastIndex((m) => m.role === "user" &
 function dropUsageFrom(s, index) {
   for (const key of Object.keys(s.usage || {})) if (Number(key) >= index) delete s.usage[key];
 }
+function dropNotesFrom(s, index) {
+  for (const key of Object.keys(s.notes || {})) if (Number(key) >= index) delete s.notes[key];
+}
 
 // --- dialogs -----------------------------------------------------------------
 
@@ -286,6 +357,12 @@ function fillModels() {
 function openSettings() {
   $("set-key").value = state.settings.apiKey;
   $("set-effort").value = state.settings.effort;
+  $("set-length").value = state.settings.length;
+  $("set-tone").value = state.settings.tone;
+  // A stored value the list does not have leaves the box empty.
+  if (!$("set-length").value) $("set-length").value = "normal";
+  if (!$("set-tone").value) $("set-tone").value = "standard";
+  $("set-thinking").checked = !!state.settings.showThinking;
   $("set-fallback").checked = state.settings.fallbacks;
   $("set-base").value = state.settings.baseURL;
   $("set-models-note").textContent = "Claude Opus 5.6은 계정의 데이터 보존 기간이 30일이어야 쓸 수 있습니다.";
@@ -305,7 +382,7 @@ function drawCharList() {
   for (const c of chars) {
     const el = document.createElement("div");
     el.className = `item${state.picked === c ? " on" : ""}`;
-    el.innerHTML = `<span>${escapeHtml(c.ko)}</span><small>${escapeHtml(c.school)} · 대사 ${c.lines.toLocaleString()}줄</small>`;
+    el.innerHTML = `${faceHtml(c.id, c.ko)}<span>${escapeHtml(c.ko)}</span><small>${escapeHtml(c.school)} · 대사 ${c.lines.toLocaleString()}줄</small>`;
     el.onclick = () => {
       state.picked = c;
       $("char-picked").textContent = c.lines + c.sheets.length
@@ -325,6 +402,10 @@ async function openNew() {
   state.picked = null;
   $("char-picked").textContent = "";
   $("new-create").disabled = true;
+  $("new-teacher").value = state.settings.teacherName || "";
+  // A setup written for one chat does not ride along into the next unasked.
+  $("new-scene").value = "";
+  $("new-scene-last").hidden = !state.settings.lastScenario;
   drawCharList();
   $("dlg-new").showModal();
 }
@@ -344,17 +425,23 @@ async function createSession() {
     return;
   }
   btn.textContent = "시작";
-  const userName = $("new-user").value.trim() || TEACHER;
+  const teacherName = $("new-teacher").value.trim();
   const scenario = $("new-scene").value.trim();
+  const opts = { length: state.settings.length, tone: state.settings.tone };
+  state.settings.teacherName = teacherName;
+  if (scenario) state.settings.lastScenario = scenario;
+  saveSettings();
   const s = {
     id: crypto.randomUUID(),
     charId: c.id,
     name: c.ko,
-    userName,
+    teacherName,
     scenario,
+    opts,
     // Built once: the same text is sent on every turn of this session.
-    system: buildSystem(c, { userName, userNote: $("new-note").value, scenario }),
+    system: buildSystem(c, { teacherName, scenario, ...opts }),
     messages: [],
+    notes: {},
     trace: {},
     usage: {},
     created: Date.now(),
@@ -374,6 +461,9 @@ async function createSession() {
 
 $("btn-new").onclick = openNew;
 $("new-cancel").onclick = () => $("dlg-new").close();
+$("new-scene-last").onclick = () => {
+  $("new-scene").value = state.settings.lastScenario || "";
+};
 $("new-create").onclick = createSession;
 $("char-filter").oninput = drawCharList;
 $("char-school").onchange = drawCharList;
@@ -393,6 +483,9 @@ $("set-save").onclick = () => {
     apiKey: $("set-key").value.trim(),
     model: $("set-model").value || DEFAULT_MODEL,
     effort: $("set-effort").value,
+    length: $("set-length").value,
+    tone: $("set-tone").value,
+    showThinking: $("set-thinking").checked,
     fallbacks: $("set-fallback").checked,
     baseURL: $("set-base").value.trim(),
   });
@@ -449,6 +542,9 @@ $("btn-regen").onclick = () => {
   if (!state.settings.apiKey) return openSettings();
   s.messages.length = i + 1;
   dropUsageFrom(s, i);
+  dropNotesFrom(s, i + 1);
+  // The last typed message is the end of the history again, so it can take a changed setting.
+  s.messages[i].content = withNote(s, parts(s, i)[0], i);
   send(null);
 };
 $("btn-undo").onclick = async () => {
@@ -456,9 +552,10 @@ $("btn-undo").onclick = async () => {
   if (!s || state.busy) return;
   const i = lastUserIndex(s);
   if (i < 0) return;
-  const text = s.messages[i].content;
+  const text = parts(s, i)[0];
   s.messages.length = i;
   dropUsageFrom(s, i);
+  dropNotesFrom(s, i);
   await saveSession(s);
   renderChat();
   if (!/^\(.*\)$/s.test(text)) $("input").value = text;

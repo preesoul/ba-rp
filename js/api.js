@@ -77,10 +77,10 @@ const addUsage = (sum, u) => {
  * assistant and lookup messages are appended to it. If the turn fails or is
  * stopped, `messages` is cut back to where it started.
  *
- * on.text(delta), on.round() when a new model call starts,
+ * on.text(delta), on.thinking(delta), on.round() when a new model call starts,
  * on.tool({id, name, input, summary, error}) after each lookup.
  */
-export async function runTurn({ client, model, effort, system, messages, fallbacks, on, signal }) {
+export async function runTurn({ client, model, effort, system, messages, fallbacks, showThinking, on, signal }) {
   const start = messages.length;
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   let restore = null;
@@ -99,6 +99,8 @@ export async function runTurn({ client, model, effort, system, messages, fallbac
         messages,
         cache_control: { type: "ephemeral" },
         ...(NO_EFFORT.test(model) ? {} : { output_config: { effort } }),
+        // The model thinks either way; this only asks for a readable summary of it.
+        ...(showThinking && !NO_EFFORT.test(model) ? { thinking: { type: "adaptive", display: "summarized" } } : {}),
         ...(round >= MAX_ROUNDS ? { tool_choice: { type: "none" } } : {}),
         ...(withFallback ? { betas: [FALLBACK_BETA], fallbacks: "default" } : {}),
       };
@@ -110,6 +112,7 @@ export async function runTurn({ client, model, effort, system, messages, fallbac
         streamed += delta;
         on.text?.(delta);
       });
+      stream.on("thinking", (delta) => on.thinking?.(delta));
 
       let message;
       try {
