@@ -1,11 +1,13 @@
 // The page: sessions, the chat log, the dialogs.
 
 import * as data from "./data.js";
-import { buildSystem, directorNote, findCharacter } from "./prompt.js";
+import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js";
 import FACES from "./faces.js";
 import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
+// free.html: no character data and no lookups; the user writes the whole setup.
+const FREE = document.documentElement.dataset.mode === "free";
 const TEACHER = "선생님";
 const SETTINGS_KEY = "barp.settings";
 const DEFAULT_MODELS = [
@@ -40,7 +42,7 @@ const state = {
 // --- storage: sessions live in IndexedDB, settings in localStorage ----------
 
 const db = new Promise((resolve, reject) => {
-  const open = indexedDB.open("barp", 1);
+  const open = indexedDB.open(FREE ? "barp-free" : "barp", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("sessions", { keyPath: "id" });
   open.onsuccess = () => resolve(open.result);
   open.onerror = () => reject(open.error);
@@ -56,6 +58,15 @@ const tx = async (mode, run) => {
 const saveSession = (s) => tx("readwrite", (store) => store.put(s));
 const removeSession = (id) => tx("readwrite", (store) => store.delete(id));
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+// The two pages share the settings: take in what another tab saved, so a later save here does not undo it.
+window.addEventListener("storage", (e) => {
+  if (e.key !== SETTINGS_KEY || !e.newValue) return;
+  try {
+    Object.assign(state.settings, JSON.parse(e.newValue));
+  } catch {
+    // Not ours to fix.
+  }
+});
 
 // --- rendering ---------------------------------------------------------------
 
@@ -108,7 +119,7 @@ function appliedOpts(s) {
 function withNote(s, text, index) {
   const now = { length: state.settings.length, tone: state.settings.tone };
   delete s.notes?.[index];
-  const note = directorNote(appliedOpts(s), now);
+  const note = directorNote(appliedOpts(s), now, s.mode === "free");
   if (!note) return text;
   (s.notes ??= {})[index] = now;
   return `${text}\n\n${note}`;
@@ -158,7 +169,13 @@ const SPEAKER = /^([^\s:：*(\[][^:：\n*]{0,25}?)\s*[:：]\s+(?=\S)/;
 const MAX_CAST = 4;
 
 /** Who a name at the head of a paragraph is: a character, a speaker the scripts know, or nobody. */
-function speakerOf(label) {
+function speakerOf(s, label) {
+  if (s.mode === "free") {
+    // Only the names the user listed for this chat.
+    const said = label.normalize("NFC").toLowerCase();
+    const name = (s.names || []).find((n) => n.toLowerCase() === said);
+    return name ? { key: `name:${name}`, charId: "", name } : null;
+  }
   if (!data.store.meta) return null;
   const char = findCharacter(label, true);
   if (char) return { key: char.id, charId: char.id, name: char.ko };
@@ -171,14 +188,15 @@ function speakerOf(label) {
  * action before the line it belongs to.
  */
 function speakerParts(s, text) {
-  const lead = { key: s.charId, charId: s.charId, name: s.leadName || s.name };
-  const solo = !(s.cast?.length > 1);
+  // In a free chat a speaker's key is their name, so the lead's unnamed and named lines fall together.
+  const lead = { key: s.mode === "free" ? `name:${s.leadName}` : s.charId, charId: s.charId, name: s.leadName || s.name };
+  const solo = !((s.mode === "free" ? s.names : s.cast)?.length > 1);
   const parts = [];
   let waiting = [];
   for (const para of text.trim().split(/\n{2,}/)) {
     if (!para.trim()) continue;
     const m = SPEAKER.exec(para);
-    const named = m && speakerOf(m[1].trim());
+    const named = m && speakerOf(s, m[1].trim());
     if (!named && (/^\*[^*]+\*$/.test(para.trim()) || /^\[가림[:：]/.test(para))) {
       waiting.push(para);
       continue;
@@ -220,6 +238,7 @@ function renderChat() {
   const s = state.current;
   $("app").classList.toggle("has-chat", !!s);
   $("composer").hidden = !s;
+  $("btn-setup").hidden = !s;
   $("empty-key").hidden = !!state.settings.apiKey;
   if (!s) {
     $("chat-title").textContent = "";
@@ -255,6 +274,7 @@ function updateButtons() {
   const s = state.current;
   const hasTurn = !!s && s.messages.some((m) => m.role === "assistant");
   const last = s?.messages.at(-1);
+  $("btn-setup").disabled = !s;
   $("btn-regen").disabled = state.busy || !s || !s.messages.length;
   $("btn-regen").textContent = last && last.role === "user" ? "다시 보내기" : "다시 생성";
   $("btn-undo").disabled = state.busy || !s || !s.messages.length || (!hasTurn && !last);
@@ -327,8 +347,9 @@ async function send(text) {
   draw();
 
   try {
-    await data.loadAll();
+    if (s.mode !== "free") await data.loadAll();
     const result = await runTurn({
+      ...(s.mode === "free" ? { tools: [] } : {}),
       client: makeClient(state.settings),
       model: state.settings.model,
       effort: state.settings.effort,
@@ -465,6 +486,58 @@ function describePicks() {
     (thin.length ? ` 수록된 대사가 없는 인물: ${thin.join(", ")}.` : "");
 }
 
+function openNewFree() {
+  $("new-title").value = "";
+  $("new-names").value = "";
+  $("new-scene").value = "";
+  $("new-create").disabled = true;
+  $("new-scene-last").hidden = !state.settings.lastFree;
+  $("dlg-new").showModal();
+}
+
+async function createFreeSession() {
+  const setup = $("new-scene").value.trim();
+  if (!setup) return;
+  // Names as the reply will carry them: no colon or asterisk, short enough to read as a name.
+  const clean = (n) => n.normalize("NFC").replace(/[:：*()[\]]/g, "").trim().slice(0, 24);
+  const names = [...new Set($("new-names").value.split(/[,，、]/).map(clean).filter(Boolean))].slice(0, 12);
+  const opts = { length: state.settings.length, tone: state.settings.tone };
+  state.settings.lastFree = setup;
+  saveSettings();
+  const s = {
+    id: crypto.randomUUID(),
+    mode: "free",
+    charId: "",
+    // Speech with no name on it is shown under this name.
+    leadName: names[0] || "상대",
+    name: $("new-title").value.trim() || names.join(", ") || setup.replace(/\s+/g, " ").slice(0, 24),
+    names,
+    scenario: setup,
+    opts,
+    // Built once: the same text is sent on every turn of this session.
+    system: buildFreeSystem(setup, { names, ...opts }),
+    messages: [],
+    notes: {},
+    trace: {},
+    usage: {},
+    created: Date.now(),
+    updated: Date.now(),
+  };
+  state.sessions.unshift(s);
+  await saveSession(s);
+  $("dlg-new").close();
+  openSession(s);
+  if ($("new-first").checked) send("(장면 시작. 설정에 적힌 상황에서 상대 쪽이 먼저 시작한다.)");
+}
+
+function openSetup() {
+  const s = state.current;
+  if (!s) return;
+  $("setup-text").textContent = s.scenario || "(적은 내용 없음)";
+  $("setup-system").textContent = s.system;
+  $("dlg-setup").showModal();
+}
+
 async function openNew() {
   await data.loadMeta();
   const schools = [...new Set(data.characters().map((c) => c.school))].sort();
@@ -532,21 +605,32 @@ async function createSession() {
 
 // --- wiring ------------------------------------------------------------------
 
-$("btn-new").onclick = openNew;
 $("new-cancel").onclick = () => $("dlg-new").close();
-$("new-scene-last").onclick = () => {
-  $("new-scene").value = state.settings.lastScenario || "";
-};
-$("new-create").onclick = createSession;
-$("char-filter").oninput = drawCharList;
-$("char-school").onchange = drawCharList;
+$("btn-setup").onclick = openSetup;
+if (FREE) {
+  $("btn-new").onclick = openNewFree;
+  $("new-create").onclick = createFreeSession;
+  $("new-scene").oninput = () => ($("new-create").disabled = !$("new-scene").value.trim());
+  $("new-scene-last").onclick = () => {
+    $("new-scene").value = state.settings.lastFree || "";
+    $("new-create").disabled = !$("new-scene").value.trim();
+  };
+} else {
+  $("btn-new").onclick = openNew;
+  $("new-create").onclick = createSession;
+  $("new-scene-last").onclick = () => {
+    $("new-scene").value = state.settings.lastScenario || "";
+  };
+  $("char-filter").oninput = drawCharList;
+  $("char-school").onchange = drawCharList;
+  $("set-forget").onclick = () => {
+    data.forgetKey();
+    $("set-forget-note").textContent = "지웠습니다. 다음에 열 때 비밀번호를 다시 묻습니다.";
+  };
+}
 $("btn-settings").onclick = openSettings;
 $("btn-key").onclick = openSettings;
 $("set-cancel").onclick = () => $("dlg-settings").close();
-$("set-forget").onclick = () => {
-  data.forgetKey();
-  $("set-forget-note").textContent = "지웠습니다. 다음에 열 때 비밀번호를 다시 묻습니다.";
-};
 $("btn-about").onclick = () => $("dlg-about").showModal();
 $("btn-menu").onclick = () => $("app").classList.toggle("menu");
 $("btn-stop").onclick = () => state.abort?.abort();
@@ -664,6 +748,10 @@ async function start() {
   renderSessions();
   renderChat();
   const status = $("data-status");
+  if (FREE) {
+    status.textContent = "자료 없이, 직접 쓴 설정으로 대화합니다";
+    return;
+  }
   try {
     if ((await data.init()).locked) await askPassphrase();
     const meta = await data.loadMeta();

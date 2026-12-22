@@ -17,6 +17,7 @@
     <ul id="sessions"></ul>
     <footer>
       <div id="data-status"></div>
+      <a class="other" href="free.html">자유 대화 페이지로</a>
       <div class="row">
         <button id="btn-settings">설정</button>
         <button id="btn-about">정보</button>
@@ -32,6 +33,7 @@
         <div id="chat-title"></div>
         <div id="chat-sub"></div>
       </div>
+      <button id="btn-setup" title="이 대화를 시작할 때 쓴 설정을 봅니다" aria-label="이 대화의 설정 보기">ⓘ</button>
       <button id="btn-regen" title="마지막 답을 지우고 다시 받습니다">다시 생성</button>
       <button id="btn-undo" title="마지막으로 주고받은 한 쌍을 지웁니다">되돌리기</button>
     </header>
@@ -142,6 +144,19 @@
       <button type="button" id="set-cancel">취소</button>
       <button type="button" id="set-save" class="primary">저장</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-setup">
+  <form method="dialog">
+    <h2>이 대화의 설정</h2>
+    <h3>시작할 때 쓴 내용</h3>
+    <pre id="setup-text"></pre>
+    <details>
+      <summary>모델에 들어간 전체 프롬프트</summary>
+      <pre id="setup-system"></pre>
+    </details>
+    <div class="row end"><button class="primary">닫기</button></div>
   </form>
 </dialog>
 

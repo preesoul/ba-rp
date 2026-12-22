@@ -80,7 +80,7 @@ const addUsage = (sum, u) => {
  * on.text(delta), on.thinking(delta), on.round() when a new model call starts,
  * on.tool({id, name, input, summary, error}) after each lookup.
  */
-export async function runTurn({ client, model, effort, system, messages, fallbacks, showThinking, on, signal }) {
+export async function runTurn({ client, model, effort, system, messages, fallbacks, showThinking, tools = TOOLS, on, signal }) {
   const start = messages.length;
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   let restore = null;
@@ -95,13 +95,14 @@ export async function runTurn({ client, model, effort, system, messages, fallbac
         model,
         max_tokens: MAX_TOKENS,
         system,
-        tools: TOOLS,
+        // A chat with no lookups sends no tools at all.
+        ...(tools.length ? { tools } : {}),
         messages,
         cache_control: { type: "ephemeral" },
         ...(NO_EFFORT.test(model) ? {} : { output_config: { effort } }),
         // The model thinks either way; this only asks for a readable summary of it.
         ...(showThinking && !NO_EFFORT.test(model) ? { thinking: { type: "adaptive", display: "summarized" } } : {}),
-        ...(round >= MAX_ROUNDS ? { tool_choice: { type: "none" } } : {}),
+        ...(tools.length && round >= MAX_ROUNDS ? { tool_choice: { type: "none" } } : {}),
         ...(withFallback ? { betas: [FALLBACK_BETA], fallbacks: "default" } : {}),
       };
       if (++requests > MAX_REQUESTS) throw new Error("자료 조회가 끝나지 않아 멈췄습니다. 다시 보내 주세요.");
@@ -134,7 +135,8 @@ export async function runTurn({ client, model, effort, system, messages, fallbac
       addUsage(usage, message.usage);
 
       const kept = replayable(message.content);
-      const calls = kept.filter((b) => b.type === "tool_use");
+      // With no tools sent, nothing the reply holds is run as a lookup.
+      const calls = tools.length ? kept.filter((b) => b.type === "tool_use") : [];
       if (message.stop_reason === "pause_turn") {
         messages.push({ role: "assistant", content: kept });
         continue;
