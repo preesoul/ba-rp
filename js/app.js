@@ -1,7 +1,7 @@
 // The page: sessions, the chat log, the dialogs.
 
 import * as data from "./data.js";
-import { buildSystem, directorNote } from "./prompt.js";
+import { buildSystem, directorNote, findCharacter } from "./prompt.js";
 import FACES from "./faces.js";
 import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js";
 
@@ -34,7 +34,7 @@ const state = {
   current: null,
   busy: false,
   abort: null,
-  picked: null,
+  picks: [],
 };
 
 // --- storage: sessions live in IndexedDB, settings in localStorage ----------
@@ -114,7 +114,7 @@ function withNote(s, text, index) {
   return `${text}\n\n${note}`;
 }
 
-const TOOL_LABEL = { search_lore: "설정 검색", read_lore: "설정 읽기", search_lines: "대사 검색", read_scene: "장면 읽기" };
+const TOOL_LABEL = { search_lore: "설정 검색", read_lore: "설정 읽기", search_lines: "대사 검색", read_scene: "장면 읽기", character_sheet: "인물 자료" };
 
 function traceHtml(tools) {
   if (!tools.length) return "";
@@ -153,11 +153,61 @@ function turns(session) {
   return out;
 }
 
+// A paragraph that opens with a name and a colon is that person speaking.
+const SPEAKER = /^([^\s:：*(\[][^:：\n*]{0,25}?)\s*[:：]\s+(?=\S)/;
+const MAX_CAST = 4;
+
+/** Who a name at the head of a paragraph is: a character, a speaker the scripts know, or nobody. */
+function speakerOf(label) {
+  if (!data.store.meta) return null;
+  const char = findCharacter(label, true);
+  if (char) return { key: char.id, charId: char.id, name: char.ko };
+  return data.hasSpeaker(label) ? { key: `name:${label}`, charId: "", name: label } : null;
+}
+
+/**
+ * Splits a reply into stretches by speaker: [{who: {key, charId, name}, text}].
+ * Narration goes with the speech that follows it, as the replies put an
+ * action before the line it belongs to.
+ */
+function speakerParts(s, text) {
+  const lead = { key: s.charId, charId: s.charId, name: s.leadName || s.name };
+  const solo = !(s.cast?.length > 1);
+  const parts = [];
+  let waiting = [];
+  for (const para of text.trim().split(/\n{2,}/)) {
+    if (!para.trim()) continue;
+    const m = SPEAKER.exec(para);
+    const named = m && speakerOf(m[1].trim());
+    if (!named && (/^\*[^*]+\*$/.test(para.trim()) || /^\[가림[:：]/.test(para))) {
+      waiting.push(para);
+      continue;
+    }
+    // Speech with no name: the lead's in a one-character chat, otherwise whoever was speaking.
+    const who = named || (solo ? lead : parts.at(-1)?.who || lead);
+    const said = named ? para.slice(m[0].length) : para;
+    if (parts.at(-1)?.who.key === who.key) parts.at(-1).paras.push(...waiting, said);
+    else parts.push({ who, paras: [...waiting, said] });
+    waiting = [];
+  }
+  if (waiting.length) {
+    if (parts.length) parts.at(-1).paras.push(...waiting);
+    else parts.push({ who: lead, paras: waiting });
+  }
+  if (!parts.length) parts.push({ who: lead, paras: [] });
+  return parts.map((p) => ({ who: p.who, text: p.paras.join("\n\n") }));
+}
+
 function botHtml(s, texts, tools, extra = "", thoughts = []) {
-  return (
-    `${faceHtml(s.charId, s.name)}<div class="col"><div class="who">${escapeHtml(s.name)}</div>${thoughtHtml(thoughts)}${traceHtml(tools)}` +
-    `<div class="body">${format(texts.join("\n\n"))}</div>${extra}</div>`
-  );
+  const parts = speakerParts(s, texts.join("\n\n"));
+  return parts
+    .map(
+      (p, i) =>
+        `<div class="part">${faceHtml(p.who.charId, p.who.name)}<div class="col"><div class="who">${escapeHtml(p.who.name)}</div>` +
+        `${i ? "" : thoughtHtml(thoughts) + traceHtml(tools)}<div class="body">${p.text ? format(p.text) : ""}</div>` +
+        `${i === parts.length - 1 ? extra : ""}</div></div>`,
+    )
+    .join("");
 }
 
 function usageLine(u) {
@@ -178,7 +228,7 @@ function renderChat() {
     return;
   }
   $("chat-title").textContent = s.name;
-  $("chat-face").innerHTML = faceHtml(s.charId, s.name);
+  $("chat-face").innerHTML = faceHtml(s.charId, s.leadName || s.name);
   // Sessions from before the user was fixed as Sensei could name another character.
   const who = s.teacherName ? `선생님: ${s.teacherName}` : s.userName && s.userName !== TEACHER ? `상대: ${s.userName}` : "";
   $("chat-sub").textContent = [who, (s.scenario || "").replace(/\s+/g, " ")].filter(Boolean).join(" · ");
@@ -220,7 +270,7 @@ function renderSessions() {
     const li = document.createElement("li");
     li.className = s === state.current ? "on" : "";
     const when = new Date(s.updated).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-    li.innerHTML = `${faceHtml(s.charId, s.name)}<div class="name"><b>${escapeHtml(s.name)}</b><span>${when}</span></div><button class="del" title="대화 지우기">✕</button>`;
+    li.innerHTML = `${faceHtml(s.charId, s.leadName || s.name)}<div class="name"><b>${escapeHtml(s.name)}</b><span>${when}</span></div><button class="del" title="대화 지우기">✕</button>`;
     li.querySelector(".name").onclick = () => openSession(s);
     li.querySelector(".del").onclick = async (e) => {
       e.stopPropagation();
@@ -375,33 +425,52 @@ function drawCharList() {
   const school = $("char-school").value;
   const list = $("char-list");
   list.innerHTML = "";
+  // The user is always Sensei, so Sensei is not on the list.
   const chars = data.characters().filter(
-    (c) => (!school || c.school === school) && (!q || c.ko.toLowerCase().includes(q) || c.en.toLowerCase().includes(q)),
+    (c) => c.id !== "sensei" && (!school || c.school === school) && (!q || c.ko.toLowerCase().includes(q) || c.en.toLowerCase().includes(q)),
   );
   chars.sort((a, b) => b.lines + b.sheets.length * 50 - (a.lines + a.sheets.length * 50));
   for (const c of chars) {
     const el = document.createElement("div");
-    el.className = `item${state.picked === c ? " on" : ""}`;
-    el.innerHTML = `${faceHtml(c.id, c.ko)}<span>${escapeHtml(c.ko)}</span><small>${escapeHtml(c.school)} · 대사 ${c.lines.toLocaleString()}줄</small>`;
+    const order = state.picks.indexOf(c);
+    el.className = `item${order >= 0 ? " on" : ""}`;
+    el.innerHTML =
+      `${faceHtml(c.id, c.ko)}<span>${escapeHtml(c.ko)}</span>${order >= 0 ? `<b class="ord">${order ? order + 1 : "주인공"}</b>` : ""}` +
+      `<small>${escapeHtml(c.school)} · 대사 ${c.lines.toLocaleString()}줄</small>`;
     el.onclick = () => {
-      state.picked = c;
-      $("char-picked").textContent = c.lines + c.sheets.length
-        ? `${c.ko}: 스토리 대사 ${c.lines.toLocaleString()}줄, 음성 대사 묶음 ${c.sheets.length}개`
-        : `${c.ko}: 수록된 대사가 없어 설정 문서만으로 말투를 잡습니다. 정확도가 낮을 수 있습니다.`;
-      $("new-create").disabled = false;
+      // A tap adds the character to the cast, a second tap takes them out.
+      if (order >= 0) state.picks.splice(order, 1);
+      else if (state.picks.length < MAX_CAST) state.picks.push(c);
+      else return ($("char-picked").textContent = `한 번에 ${MAX_CAST}명까지 고를 수 있습니다. 나머지는 대화 중에 등장시킬 수 있습니다.`);
+      describePicks();
       drawCharList();
     };
     list.append(el);
   }
 }
 
+function describePicks() {
+  const picks = state.picks;
+  $("new-create").disabled = !picks.length;
+  if (!picks.length) return ($("char-picked").textContent = "");
+  if (picks.length === 1) {
+    const c = picks[0];
+    return ($("char-picked").textContent = c.lines + c.sheets.length
+      ? `${c.ko}: 스토리 대사 ${c.lines.toLocaleString()}줄, 음성 대사 묶음 ${c.sheets.length}개`
+      : `${c.ko}: 수록된 대사가 없어 설정 문서만으로 말투를 잡습니다. 정확도가 낮을 수 있습니다.`);
+  }
+  const thin = picks.filter((c) => !(c.lines + c.sheets.length)).map((c) => c.ko);
+  $("char-picked").textContent =
+    `${picks.length}명: ${picks.map((c) => c.ko).join(", ")}. 처음 보내는 자료가 인원수만큼 늘어납니다.` +
+    (thin.length ? ` 수록된 대사가 없는 인물: ${thin.join(", ")}.` : "");
+}
+
 async function openNew() {
   await data.loadMeta();
   const schools = [...new Set(data.characters().map((c) => c.school))].sort();
   $("char-school").innerHTML = `<option value="">전체</option>${schools.map((s) => `<option>${escapeHtml(s)}</option>`).join("")}`;
-  state.picked = null;
-  $("char-picked").textContent = "";
-  $("new-create").disabled = true;
+  state.picks = [];
+  describePicks();
   $("new-teacher").value = state.settings.teacherName || "";
   // A setup written for one chat does not ride along into the next unasked.
   $("new-scene").value = "";
@@ -411,7 +480,8 @@ async function openNew() {
 }
 
 async function createSession() {
-  const c = state.picked;
+  const cast = state.picks.slice();
+  const c = cast[0];
   if (!c) return;
   const btn = $("new-create");
   btn.disabled = true;
@@ -434,12 +504,15 @@ async function createSession() {
   const s = {
     id: crypto.randomUUID(),
     charId: c.id,
-    name: c.ko,
+    // The lead's name, and the title of the chat.
+    leadName: c.ko,
+    name: cast.length > 1 ? cast.map((x) => x.given || x.ko).join(", ") : c.ko,
+    cast: cast.map((x) => x.id),
     teacherName,
     scenario,
     opts,
     // Built once: the same text is sent on every turn of this session.
-    system: buildSystem(c, { teacherName, scenario, ...opts }),
+    system: buildSystem(cast, { teacherName, scenario, ...opts }),
     messages: [],
     notes: {},
     trace: {},
@@ -594,6 +667,8 @@ async function start() {
   try {
     if ((await data.init()).locked) await askPassphrase();
     const meta = await data.loadMeta();
+    // Speakers' names in the log can be matched to faces now.
+    if (state.current) renderChat();
     $("about-counts").textContent = `수록: 스토리 ${meta.counts.lines.toLocaleString()}줄, 음성 대사 ${meta.counts.voices.toLocaleString()}줄, 설정 문서 ${meta.counts.pages.toLocaleString()}쪽.`;
     await data.loadAll((done, total) => (status.textContent = `자료 받는 중 ${done}/${total}`));
     status.textContent = `자료 준비됨 · 캐릭터 ${meta.chars.length}명`;

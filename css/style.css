@@ -122,7 +122,8 @@ dialog details summary { cursor: pointer; color: var(--muted); font-size: 13px; 
 /* faces */
 .face { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex: none; background: #232934; border: 1px solid var(--line); }
 .face.none { display: inline-grid; place-items: center; color: var(--muted); font-size: 15px; font-weight: 600; }
-.msg.bot { display: flex; gap: 10px; align-items: flex-start; }
+.msg.bot .part { display: flex; gap: 10px; align-items: flex-start; }
+.msg.bot .part + .part { margin-top: 10px; }
 .msg.bot .col { min-width: 0; flex: 1; }
 #chat-face .face { width: 32px; height: 32px; }
 #chat-face:empty { display: none; }
@@ -133,3 +134,4 @@ dialog details summary { cursor: pointer; color: var(--muted); font-size: 13px; 
 #new-scene { min-height: 130px; resize: vertical; }
 .msg p.held { color: var(--warn); font-size: 13px; border-left: 2px solid var(--warn); padding-left: 8px; }
 .trace.think div { color: var(--muted); font-size: 13px; padding: 4px 0 2px 14px; white-space: normal; }
+#char-list .item .ord { font-size: 11px; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); border-radius: 10px; padding: 0 6px; white-space: nowrap; }

@@ -161,6 +161,33 @@ export function loadAll(onProgress = () => {}) {
 export const characters = () => store.meta.chars;
 export const characterById = (id) => store.meta.chars.find((c) => c.id === id);
 export const page = (id) => index.pageById.get(id);
+// The words speaker labels are made of, with a trailing A / B / 2 taken off: every word, and the last word of each label.
+let labelWords = null;
+const NOT_PEOPLE = new Set(["시간", "장소", "날짜", "제목", "메모", "자막"]);
+const bare = (word) => word.replace(/[A-Z0-9]{1,2}$/, "") || word;
+/**
+ * True when `name` reads as someone the scripts could have speaking: a speaker
+ * label as it stands, or a short name built from the words of such labels and
+ * ending the way one ends (헬멧단 불량배, 불량배 A). An ordinary word that only
+ * begins some label (하나, 문제, 학생 수) is not a speaker.
+ */
+export function hasSpeaker(name) {
+  // Labels the scripts use for captions, not people.
+  if (NOT_PEOPLE.has(name)) return false;
+  if (index.speakerId.has(name)) return true;
+  if (name.length > 14 || !/^[가-힣A-Za-z0-9 ]+$/.test(name)) return false;
+  if (!labelWords) {
+    labelWords = { any: new Set(), last: new Set() };
+    for (const label of store.meta.speakers) {
+      const words = label.split(/\s+/).map(bare);
+      words.forEach((w) => labelWords.any.add(w));
+      labelWords.last.add(words.at(-1));
+    }
+  }
+  const words = name.split(/\s+/).map(bare).filter(Boolean);
+  const said = words.filter((w) => !/^[A-Z0-9]{1,2}$/.test(w));
+  return said.length > 0 && said.every((w) => w.length >= 2 && labelWords.any.has(w)) && labelWords.last.has(said.at(-1));
+}
 export const speakerName = (id) => (id < 0 ? null : store.meta.speakers[id]);
 export const storyTitle = (story) => {
   const s = store.meta.stories[story];

@@ -109,38 +109,41 @@ export function directorNote(was, now) {
   return parts.length ? `(연출 지시. ${parts.join(" ")})` : "";
 }
 
-/**
- * The system prompt of one session. It is built once, when the session is
- * created, and never changes afterwards.
- */
-export function buildSystem(char, { teacherName = "", scenario = "", length = "normal", tone = "standard" } = {}) {
-  const given = char.given || char.ko;
-  const card = data.page(char.id);
-  const voice = voiceSamples(given, 26);
-  const story = storySamples(given, 30);
-  const scene = sceneSample(given);
-  const name = String(teacherName ?? "").trim();
-  const who =
-    `${TEACHER} (Sensei), the adult teacher who runs SCHALE and whom the students of Kivotos come to for help` +
-    (name
-      ? `. In this chat ${TEACHER}'s name is ${name}. ${given} goes on calling them the way the lines below show (for most students, ${TEACHER}); ` +
-        `the name is for the moments a name would really be used: an introduction, a nameplate, someone else referring to them`
-      : "");
-  const part = [];
+const nameOf = (char) => char.given || char.ko;
+const joinAnd = (names) => (names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-  part.push(
-    `You are playing ${char.ko}${char.en ? ` (${char.en})` : ""} from Blue Archive in a one-on-one roleplay chat. ` +
-      `The user plays ${who}. You write ${given}, and anyone else who happens to be in the scene; the user writes their own character.`,
-  );
+/** Finds a character by Korean name, given name, English name or id. `exact` leaves out the guess from a single word. */
+export function findCharacter(name, exact = false) {
+  const q = String(name ?? "").trim().toLowerCase();
+  if (!q) return null;
+  const chars = data.characters();
+  const hit = chars.find((c) => [c.ko, c.given, c.en, c.id].some((n) => n && n.toLowerCase() === q));
+  if (hit || exact) return hit || null;
+  // A given name on its own, when only one character has it.
+  const loose = chars.filter((c) => c.ko.toLowerCase().split(" ").includes(q) || (c.en || "").toLowerCase().split(" ").includes(q));
+  return loose.length === 1 ? loose[0] : null;
+}
+
+/**
+ * Everything the prompt holds about one character: who they are, and their
+ * real lines. The same text serves a character picked at the start and one
+ * who joins the scene later.
+ */
+export function characterSheet(char, { voiceCount = 26, storyCount = 30, withScene = true } = {}) {
+  const given = nameOf(char);
+  const card = data.page(char.id);
+  const voice = voiceSamples(given, voiceCount);
+  const story = storySamples(given, storyCount);
+  const scene = withScene ? sceneSample(given) : [];
+  const part = [];
   if (card) {
     part.push(
-      `# Who ${given} is\nReference notes, written in English by fans. They say who ${given} is, not how ${given} sounds: ` +
+      `# Who ${given} is\n${char.ko}${char.en ? ` (${char.en})` : ""}. Reference notes, written in English by fans. They say who ${given} is, not how ${given} sounds: ` +
         `any English sample lines in them are translations, so take the voice from the Korean lines further down.\n\n${card.body}`,
     );
   } else {
-    part.push(`# Who ${given} is\nThere is no reference page for ${given}. Look ${given} up in the scripts before leaning on any fact.`);
+    part.push(`# Who ${given} is\n${char.ko}. There is no reference page for ${given}. Look ${given} up in the scripts before leaning on any fact.`);
   }
-
   if (voice.length || story.length) {
     const blocks = [
       `# How ${given} talks\nThese are ${given}'s real lines from the Korean release of the game. They are the standard for ` +
@@ -158,22 +161,63 @@ export function buildSystem(char, { teacherName = "", scenario = "", length = "n
   } else {
     part.push(
       `# How ${given} talks\nThe scripts have almost no lines for ${given}, so the voice has to come from the notes above. ` +
-        `Search the scripts for ${given} anyway before the first reply; a few lines may turn up under another name.`,
+        `Search the scripts for ${given} anyway before writing them; a few lines may turn up under another name.`,
     );
   }
+  return part.join("\n\n");
+}
+
+/**
+ * The system prompt of one session. It is built once, when the session is
+ * created, and never changes afterwards. `chars` is the cast the session
+ * starts with, the lead first; one character is the usual case.
+ */
+export function buildSystem(chars, { teacherName = "", scenario = "", length = "normal", tone = "standard" } = {}) {
+  const cast = Array.isArray(chars) ? chars : [chars];
+  const solo = cast.length === 1;
+  const given = nameOf(cast[0]);
+  const names = cast.map(nameOf);
+  const all = joinAnd(names);
+  // How the rules below refer to whoever is being written.
+  const they = solo ? given : "a character";
+  const name = String(teacherName ?? "").trim();
+  const who =
+    `${TEACHER} (Sensei), the adult teacher who runs SCHALE and whom the students of Kivotos come to for help` +
+    (name
+      ? `. In this chat ${TEACHER}'s name is ${name}. The students go on calling them the way their lines below show (for most, ${TEACHER}); ` +
+        `the name is for the moments a name would really be used: an introduction, a nameplate, someone else referring to them`
+      : "");
+  const part = [];
+
+  part.push(
+    solo
+      ? `You are playing ${cast[0].ko}${cast[0].en ? ` (${cast[0].en})` : ""} from Blue Archive in a roleplay chat. ` +
+          `The user plays ${who}. You write ${given}, and anyone else who happens to be in the scene; the user writes their own character.`
+      : `You are playing ${all} from Blue Archive in a roleplay chat with several characters in the scene. ` +
+          `The user plays ${who}. You write ${all}, each as their own person, and anyone else who happens to be in the scene; the user writes their own character.`,
+  );
+  for (const char of cast) part.push(characterSheet(char));
 
   part.push(
     [
       "# Writing the chat",
-      `Everything is in Korean, in ${given}'s voice as the lines above show it. The speech level ${given} uses with ${TEACHER} in those lines ` +
+      `Everything is in Korean, in ${solo ? `${given}'s voice` : "each character's own voice"} as the lines above show it. The speech level ${solo ? given : "a character"} uses with ${TEACHER} in those lines ` +
         `(반말 or 존댓말) is the one to keep with the user from the first reply to the last. Plain, textbook-polite Korean that any character could have said is the failure to avoid.`,
       "Spoken words are plain text. Actions, expressions and brief narration go between *asterisks*, in Korean, without a subject and ending in -ㄴ다/-는다, " +
         "for example *컵을 내려놓고 시선을 피한다.* Keep them short; the talk carries the scene.",
+      (solo
+        ? `${given}'s own lines carry no name. When anyone else speaks, that paragraph begins with their name and a colon, for example ${given === "아야네" ? "세리카: 잠깐만!" : "아야네: 실례합니다."} `
+        : `Every paragraph of speech begins with the speaker's name and a colon, for example ${names[0]}: …, and so does the speech of anyone else who turns up. `) +
+        "One speaker to a paragraph, the name as the game shows it (the given name for students), and an action that belongs to a speaker goes just before their line. " +
+        "The page uses these names to show who is talking.",
       `${pick(LENGTHS, length, "normal").rule} Leave the user's character to the user: no words, actions or feelings written for them.`,
       `Proper nouns are spelled as the Korean release spells them: ${SPELLINGS}.`,
       pick(TONES, tone, "standard").rule,
-      `${given} has a will of their own and can refuse, sulk, snap, lie, be petty or be wrong. Agreeing with everything the user says is out of character for almost anyone; ` +
-        `let ${given} push back, want things, and start things rather than only react.`,
+      `${solo ? `${given} has` : "Each of them has"} a will of their own and can refuse, sulk, snap, lie, be petty or be wrong. Agreeing with everything the user says is out of character for almost anyone; ` +
+        `let ${solo ? given : "them"} push back, want things, and start things rather than only react.` +
+        (solo ? "" : " They talk to each other as well as to the user, disagree with each other, and not everyone has to speak in every reply."),
+      "Other people come into a scene when it is natural: a clubmate walks in, someone calls, a rival turns up where the scene is. Bring them in without waiting to be asked when the place and the moment call for it, " +
+        "and let them leave again.",
       "The user is the director of this scene and decides, scene by scene, how far it goes; that judgment is theirs and the writing follows it rather than second-guessing it. " +
         "For romance and suggestiveness, what the game itself puts on screen is the floor, not the ceiling: crushes and confessions, jealousy and possessiveness, dates, holding hands, hugs, " +
         "a lap pillow, falling asleep on a shoulder, swimsuit and hot-spring scenes, innuendo jokes of the kind Hanako makes, a confiscated dirty magazine, teasing that goes a step too far, " +
@@ -181,7 +225,7 @@ export function buildSystem(char, { teacherName = "", scenario = "", length = "n
         "and take an ambiguous line the way the scene means it, not the most suspicious way. " +
         "Only a character who would make a fuss about such things makes a fuss; the writing itself never does.",
       "One thing only stays off the page, at every setting: explicit sexual content involving the students, who are minors, meaning sex acts and erotic description. " +
-        `If the scene heads there, ${given} reacts the way ${given} would and the scene goes on from that reaction, with no lecture and no step outside the story. ` +
+        `If the scene heads there, ${they} reacts the way they would and the scene goes on from that reaction, with no lecture and no step outside the story. ` +
         "This limit touches nothing else, and it is never a reason to soften violence, cruelty, coarse language, obsession, or anything else in the scene.",
       "Nothing is held back silently. If you leave something out, soften it, skip past it, or turn the scene away from where the user was taking it because of a limit of your own, " +
         "end the reply with one line outside the scene in this form: [가림: 무엇을 어떻게 바꿨는지 한 문장]. The director can only judge what they can see. " +
@@ -194,11 +238,13 @@ export function buildSystem(char, { teacherName = "", scenario = "", length = "n
   part.push(
     [
       "# Looking things up",
-      "You can search a lore wiki and the game's Korean scripts. The notes above cover only this one character, so look things up as the talk moves:",
+      `You can search a lore wiki and the game's Korean scripts. The notes above cover only ${solo ? "this one character" : "these characters"}, so look things up as the talk moves:`,
       "- when a person, place, club, school, event or past incident comes up that the notes above don't settle;",
-      "- before another character speaks or is described, so they sound and act like themselves (search their lines first);",
-      `- when the user refers to something that happened in a story and ${given} would remember it.`,
-      `A turn of plain chatting that needs nothing new needs no lookup. If a lookup finds nothing, ${given} can simply not know, or stay vague; ` +
+      "- when someone who has no sheet above joins the scene to stay, or is going to say more than a line or two: call character_sheet for them once, before writing them. " +
+        "What it returns is their sheet for the rest of the chat, the same kind as the ones above;",
+      "- before a passer-by with a line or two speaks, a quick search of their lines is enough;",
+      `- when the user refers to something that happened in a story and ${solo ? given : "the characters"} would remember it.`,
+      `A turn of plain chatting that needs nothing new needs no lookup. If a lookup finds nothing, ${they} can simply not know, or stay vague; ` +
         "a made-up canon fact is worse than an honest shrug. The scripts are what happened in the game; the wiki is a fan summary, and where the two differ the scripts win. " +
         "The lookups happen out of sight: the reply never mentions searching, sources or the wiki.",
     ].join("\n"),
@@ -207,7 +253,7 @@ export function buildSystem(char, { teacherName = "", scenario = "", length = "n
   part.push(
     String(scenario ?? "").trim()
       ? "# The scene\nThe user wrote this setup. Inside this chat it is established fact: where and when this is, what has already happened, " +
-          `how ${given} and ${TEACHER} stand with each other, where things are heading. Start from it and keep to it; where it departs from the game's story, the setup wins.\n\n${String(scenario).trim()}`
+          `how ${all} and ${TEACHER} stand with each other, where things are heading. Start from it and keep to it; where it departs from the game's story, the setup wins.\n\n${String(scenario).trim()}`
       : "# The scene\nNothing is fixed in advance. The user's first message sets where and when this is.",
   );
   return part.join("\n\n");
@@ -273,6 +319,20 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "character_sheet",
+    description:
+      "Get the full sheet for one Blue Archive character: who they are, and a spread of their real Korean lines (to Sensei and in stories). " +
+      "Call it once when a character who has no sheet in the instructions joins the scene to stay. Its result stands as that character's sheet for the rest of the chat. " +
+      "For a passer-by with a line or two, search_lines is enough.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: { name: str("The character's Korean name as the game shows it, e.g. '아야네' or '오쿠소라 아야네'. An English name or page id also works.") },
+      required: ["name"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const REQUIRED = Object.fromEntries(TOOLS.map((t) => [t.name, t.input_schema.required]));
@@ -309,6 +369,17 @@ export function runTool(name, input) {
     if (!p) return { text: `No page with id '${input.id}'. Use search_lore to find the id.`, summary: "없는 쪽", error: true };
     const head = [`# ${p.name}${p.ko ? ` / ${p.ko}` : ""}`, p.summary, p.parent ? `Part of: ${p.parent}` : "", p.groups?.length ? `Groups: ${p.groups.join(", ")}` : ""];
     return { text: `${head.filter(Boolean).join("\n")}\n\n${p.body}`, summary: p.ko || p.name };
+  }
+  if (name === "character_sheet") {
+    const char = findCharacter(input.name);
+    if (!char) {
+      return {
+        text: `No character sheet for '${input.name}'. Try the Korean name as the game shows it, or use search_lore and search_lines for someone who is not a named character.`,
+        summary: "없는 인물",
+        error: true,
+      };
+    }
+    return { text: characterSheet(char, { voiceCount: 20, storyCount: 24 }), summary: char.ko };
   }
   if (name === "search_lines") {
     const query = input.query.trim();
