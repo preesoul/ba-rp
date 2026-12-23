@@ -139,3 +139,5 @@ dialog details summary { cursor: pointer; color: var(--muted); font-size: 13px; 
 #dlg-setup details pre { color: var(--muted); }
 #side .other { display: block; font-size: 12px; color: var(--muted); margin: 4px 0 8px; }
 #btn-setup { padding-left: 10px; padding-right: 10px; }
+.msg.bot .who .say { border: 0; background: none; padding: 0 6px; font-size: 13px; line-height: 1; color: var(--muted); vertical-align: baseline; }
+.msg.bot .who .say.on { color: var(--accent); }

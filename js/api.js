@@ -15,7 +15,7 @@ const MAX_ROUNDS = 8;
 // depend on the server honouring tool_choice.
 const MAX_REQUESTS = MAX_ROUNDS + 4;
 // Models that reject output_config.effort.
-const NO_EFFORT = /^claude-(haiku-4-5|sonnet-4-5|opus-4-1|opus-4-0|sonnet-4-0|3)/;
+export const NO_EFFORT = /^claude-(haiku-4-5|sonnet-4-5|opus-4-1|opus-4-0|sonnet-4-0|3)/;
 // Models that take the server-side refusal fallback.
 const FALLBACK_MODELS = /^claude-(fable-5-[12]|opus-5(-[56])?|sonnet-5-[56])$/;
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";

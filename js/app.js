@@ -4,6 +4,7 @@ import * as data from "./data.js";
 import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js";
 import FACES from "./faces.js";
 import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js";
+import * as voice from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
 // free.html: no character data and no lookups; the user writes the whole setup.
@@ -30,6 +31,17 @@ const state = {
     fallbacks: true,
     baseURL: "",
     models: DEFAULT_MODELS,
+    // Lines heard aloud: the ElevenLabs key, when to play, and the speech model.
+    xiKey: "",
+    voiceWhen: "auto",
+    voiceModel: voice.DEFAULT_VOICE_MODEL,
+    voiceModels: voice.VOICE_MODELS,
+    // The language lines are spoken in ("" is as written), and the model that translates them ("" is the chat model).
+    voiceLanguage: "ja",
+    translationModel: "",
+    // The user's own voice picks and speaking styles, by character.
+    voices: {},
+    xiBase: "",
     ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"),
   },
   sessions: [],
@@ -216,12 +228,37 @@ function speakerParts(s, text) {
   return parts.map((p) => ({ who: p.who, text: p.paras.join("\n\n") }));
 }
 
-function botHtml(s, texts, tools, extra = "", thoughts = []) {
+// What the listen buttons on screen would say, by the number each one carries.
+let sayItems = [];
+const voiceOn = () => !!state.settings.xiKey && state.settings.voiceWhen !== "off";
+const sameLine = (a, b) => !!a && !!b && a.charId === b.charId && a.text === b.text;
+const sayLabel = (on) => (on ? "■" : "🔊");
+
+/** The name a translator knows a character by. */
+const speakerName = (charId) => (data.store.meta ? data.characters().find((c) => c.id === charId)?.en : "") || "";
+const lineOf = (charId, text) => ({ charId, text: voice.spoken(text), speaker: speakerName(charId) });
+
+/** A reply as what each speaker with a voice says aloud: [{charId, text, speaker}]. */
+const sayable = (s, texts) =>
+  speakerParts(s, texts.join("\n\n"))
+    .map((p) => lineOf(p.who.charId, p.text))
+    .filter((item) => voice.voiceFor(state.settings, item.charId) && item.text);
+
+function sayButton(who, text) {
+  if (!voiceOn() || !voice.voiceFor(state.settings, who.charId)) return "";
+  const item = lineOf(who.charId, text);
+  if (!item.text) return "";
+  const on = sameLine(voice.speaking(), item);
+  sayItems.push(item);
+  return ` <button class="say${on ? " on" : ""}" type="button" data-say="${sayItems.length - 1}" title="이 대사 듣기" aria-label="이 대사 듣기">${sayLabel(on)}</button>`;
+}
+
+function botHtml(s, texts, tools, extra = "", thoughts = [], voiced = true) {
   const parts = speakerParts(s, texts.join("\n\n"));
   return parts
     .map(
       (p, i) =>
-        `<div class="part">${faceHtml(p.who.charId, p.who.name)}<div class="col"><div class="who">${escapeHtml(p.who.name)}</div>` +
+        `<div class="part">${faceHtml(p.who.charId, p.who.name)}<div class="col"><div class="who">${escapeHtml(p.who.name)}${voiced ? sayButton(p.who, p.text) : ""}</div>` +
         `${i ? "" : thoughtHtml(thoughts) + traceHtml(tools)}<div class="body">${p.text ? format(p.text) : ""}</div>` +
         `${i === parts.length - 1 ? extra : ""}</div></div>`,
     )
@@ -254,6 +291,7 @@ function renderChat() {
   $("chat-sub").title = s.scenario || "";
   const log = $("log");
   log.innerHTML = "";
+  sayItems = [];
   for (const t of turns(s)) {
     const el = document.createElement("div");
     el.className = `msg ${t.kind}`;
@@ -297,7 +335,10 @@ function renderSessions() {
       if (state.busy || !confirm(`'${s.name}' 대화를 지울까요? 되돌릴 수 없습니다.`)) return;
       await removeSession(s.id);
       state.sessions = state.sessions.filter((x) => x !== s);
-      if (state.current === s) state.current = null;
+      if (state.current === s) {
+        voice.stopVoice();
+        state.current = null;
+      }
       renderSessions();
       renderChat();
     };
@@ -307,6 +348,7 @@ function renderSessions() {
 
 function openSession(s) {
   if (state.busy) return;
+  voice.stopVoice();
   state.current = s;
   $("app").classList.remove("menu");
   renderSessions();
@@ -329,6 +371,7 @@ async function send(text) {
   if (!s || state.busy) return;
   if (!state.settings.apiKey) return openSettings();
   if (text !== null) s.messages.push({ role: "user", content: withNote(s, text, s.messages.length) });
+  voice.stopVoice();
   state.busy = true;
   state.abort = new AbortController();
   renderChat();
@@ -341,7 +384,7 @@ async function send(text) {
   let shown = "";
   let status = "생각하는 중…";
   const draw = () => {
-    live.innerHTML = botHtml(s, shown ? [shown] : [], tools, `<div class="status">${status}</div>`, thought ? [thought] : []);
+    live.innerHTML = botHtml(s, shown ? [shown] : [], tools, `<div class="status">${status}</div>`, thought ? [thought] : [], false);
     $("log").scrollTop = $("log").scrollHeight;
   };
   draw();
@@ -392,6 +435,11 @@ async function send(text) {
     state.sessions.sort((a, b) => b.updated - a.updated);
     renderSessions();
     renderChat();
+    // The new reply is said aloud as it arrives, each speaker in their own voice.
+    if (voiceOn() && state.settings.voiceWhen === "auto" && state.current === s) {
+      const last = turns(s).at(-1);
+      if (last?.kind === "bot") voice.say(state.settings, sayable(s, last.texts));
+    }
   } catch (err) {
     state.busy = false;
     await saveSession(s);
@@ -425,6 +473,15 @@ function fillModels() {
   sel.value = state.settings.model;
 }
 
+function fillVoiceModels() {
+  const sel = $("set-voice-model");
+  const models = state.settings.voiceModels?.length ? state.settings.voiceModels : voice.VOICE_MODELS;
+  const now = state.settings.voiceModel || voice.DEFAULT_VOICE_MODEL;
+  const list = models.some((m) => m.id === now) ? models : [{ id: now, name: now }, ...models];
+  sel.innerHTML = list.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.id)})</option>`).join("");
+  sel.value = now;
+}
+
 function openSettings() {
   $("set-key").value = state.settings.apiKey;
   $("set-effort").value = state.settings.effort;
@@ -438,6 +495,20 @@ function openSettings() {
   $("set-base").value = state.settings.baseURL;
   $("set-models-note").textContent = "Claude Opus 5.6은 계정의 데이터 보존 기간이 30일이어야 쓸 수 있습니다.";
   fillModels();
+  $("set-xi-key").value = state.settings.xiKey || "";
+  $("set-voice-when").value = state.settings.voiceWhen;
+  if (!$("set-voice-when").value) $("set-voice-when").value = "auto";
+  $("set-xi-base").value = state.settings.xiBase || "";
+  $("set-voice-lang").value = state.settings.voiceLanguage ?? "ja";
+  if ($("set-voice-lang").selectedIndex < 0) $("set-voice-lang").value = "";
+  const chat = state.settings.models?.length ? state.settings.models : DEFAULT_MODELS;
+  $("set-voice-translator").innerHTML =
+    `<option value="">대화 모델과 같게</option>` + chat.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
+  $("set-voice-translator").value = state.settings.translationModel || "";
+  if ($("set-voice-translator").selectedIndex < 0) $("set-voice-translator").value = "";
+  $("set-voice-note").textContent = `음성이 지정된 캐릭터는 ${voice.presetCount}명입니다. 한 번 만든 음성은 이 브라우저에 보관해서, 다시 들을 때는 사용량이 들지 않습니다.`;
+  $("set-voice-forget-note").textContent = "";
+  fillVoiceModels();
   $("dlg-settings").showModal();
 }
 
@@ -656,7 +727,14 @@ $("set-save").onclick = () => {
     showThinking: $("set-thinking").checked,
     fallbacks: $("set-fallback").checked,
     baseURL: $("set-base").value.trim(),
+    xiKey: $("set-xi-key").value.trim(),
+    voiceWhen: $("set-voice-when").value || "auto",
+    voiceModel: $("set-voice-model").value || voice.DEFAULT_VOICE_MODEL,
+    voiceLanguage: $("set-voice-lang").value,
+    translationModel: $("set-voice-translator").value,
+    xiBase: $("set-xi-base").value.trim(),
   });
+  if (!voiceOn()) voice.stopVoice();
   saveSettings();
   $("dlg-settings").close();
   renderChat();
@@ -677,6 +755,146 @@ $("set-models").onclick = async () => {
     note.textContent = explain(err);
   }
 };
+
+$("set-voice-models").onclick = async () => {
+  const note = $("set-voice-note");
+  const xiKey = $("set-xi-key").value.trim();
+  if (!xiKey) return (note.textContent = "ElevenLabs 키를 먼저 넣어 주세요.");
+  note.textContent = "불러오는 중…";
+  try {
+    const models = await voice.listVoiceModels({ xiKey, xiBase: $("set-xi-base").value.trim() });
+    if (!models.length) throw new Error("목록이 비어 있습니다.");
+    state.settings.voiceModels = models;
+    state.settings.voiceModel = $("set-voice-model").value || state.settings.voiceModel;
+    fillVoiceModels();
+    note.textContent = `음성 모델 ${models.length}개를 불러왔습니다. 키가 정상입니다.`;
+  } catch (err) {
+    note.textContent = err instanceof TypeError ? "ElevenLabs에 연결하지 못했습니다." : err.message;
+  }
+};
+$("set-voice-forget").onclick = async () => {
+  voice.stopVoice();
+  const had = await voice.keptClips();
+  await voice.forgetClips();
+  $("set-voice-forget-note").textContent = `보관한 음성 ${had}개를 지웠습니다.`;
+};
+
+// A listen button says its line; pressed while that line is being said, it stops it.
+$("log").addEventListener("click", (e) => {
+  const button = e.target.closest?.("[data-say]");
+  const item = button && sayItems[Number(button.dataset.say)];
+  if (!item) return;
+  if (sameLine(voice.speaking(), item)) voice.stopVoice();
+  else voice.say(state.settings, [item]);
+});
+// --- each character's voice: the pick, the speaking style, a line to hear it with ---
+
+const voiceNote = (text) => ($("voice-note").textContent = text);
+
+function drawVoice() {
+  const id = $("voice-char").value;
+  const own = Object.hasOwn(state.settings.voices || {}, id) ? state.settings.voices[id] : null;
+  const now = voice.voiceFor(state.settings, id);
+  $("voice-now").textContent = own?.off
+    ? "지금: 음성 없음으로 꺼 둠"
+    : !now
+      ? "지금: 지정된 음성이 없습니다. 아래에 음성 ID를 넣으면 이 캐릭터도 말합니다."
+      : now.own
+        ? `지금: ${now.name} (직접 고른 음성)`
+        : `지금: 기본 지정 음성 (${now.id})`;
+  $("voice-style").value = now?.style ?? (typeof own?.style === "string" ? own.style : "");
+  $("voice-reset").disabled = !own;
+  $("voice-off").disabled = !!own?.off || (!now && !own);
+  $("voice-test").disabled = !now || !state.settings.xiKey;
+}
+
+/** Changes one character's own settings; with nothing left of them, the table's voice is theirs again. */
+function setVoice(id, change) {
+  const voices = { ...(state.settings.voices || {}) };
+  const next = change ? { ...(Object.hasOwn(voices, id) ? voices[id] : {}), ...change } : {};
+  for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
+  if (Object.keys(next).length) voices[id] = next;
+  else delete voices[id];
+  state.settings.voices = voices;
+  saveSettings();
+  voice.stopVoice();
+  drawVoice();
+  renderChat();
+}
+
+async function openVoices() {
+  await data.loadMeta();
+  const cast = new Set(state.current?.cast || (state.current?.charId ? [state.current.charId] : []));
+  const option = (c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.ko)}${voice.voiceFor(state.settings, c.id) ? "" : " (음성 없음)"}</option>`;
+  const all = data.characters().filter((c) => c.id !== "sensei").sort((a, b) => a.ko.localeCompare(b.ko, "ko"));
+  const here = all.filter((c) => cast.has(c.id));
+  $("voice-char").innerHTML =
+    (here.length ? `<optgroup label="이 대화">${here.map(option).join("")}</optgroup>` : "") +
+    `<optgroup label="전체">${all.filter((c) => !cast.has(c.id)).map(option).join("")}</optgroup>`;
+  if (state.current?.charId && cast.has(state.current.charId)) $("voice-char").value = state.current.charId;
+  $("voice-paste").value = "";
+  voiceNote(state.settings.xiKey ? "" : "설정에 ElevenLabs API 키를 넣어야 들을 수 있습니다.");
+  drawVoice();
+  $("dlg-voice").showModal();
+}
+
+$("set-voices").onclick = () => {
+  // What is typed in the settings box is kept first, so the key in it can be used at once.
+  $("set-save").onclick();
+  openVoices();
+};
+$("voice-char").onchange = () => {
+  voice.stopVoice();
+  voiceNote("");
+  drawVoice();
+};
+$("voice-pick").onclick = async () => {
+  const charId = $("voice-char").value;
+  const id = voice.voiceIdIn($("voice-paste").value);
+  if (!id) return voiceNote("ElevenLabs 음성 ID(영문과 숫자 20자)나 음성 라이브러리의 링크를 넣어 주세요.");
+  voiceNote("음성을 확인하는 중…");
+  let name = "";
+  try {
+    if (state.settings.xiKey) name = await voice.voiceName(state.settings, id);
+  } catch (err) {
+    return voiceNote(err instanceof TypeError ? "ElevenLabs에 연결하지 못했습니다." : err.message);
+  }
+  setVoice(charId, { id, name: name || id, off: undefined });
+  $("voice-paste").value = "";
+  voiceNote(name ? `'${name}' 음성으로 바꿨습니다.` : "음성을 바꿨습니다. 이름은 확인하지 못했으니 들어 보기로 확인해 주세요.");
+};
+$("voice-style-save").onclick = () => {
+  setVoice($("voice-char").value, { style: $("voice-style").value.replace(/\s+/g, " ").trim() });
+  voiceNote("말투 지시를 저장했습니다.");
+};
+$("voice-reset").onclick = () => {
+  setVoice($("voice-char").value, null);
+  voiceNote("기본값으로 되돌렸습니다.");
+};
+$("voice-off").onclick = () => {
+  setVoice($("voice-char").value, { off: true });
+  voiceNote("이 캐릭터는 소리 없이 글만 나옵니다.");
+};
+$("voice-test").onclick = () => {
+  const charId = $("voice-char").value;
+  const item = { ...lineOf(charId, $("voice-line").value.trim() || $("voice-line").placeholder), mood: $("voice-mood").value || undefined };
+  if (sameLine(voice.speaking(), item)) return voice.stopVoice();
+  voiceNote("");
+  voice.say(state.settings, [item]);
+};
+$("dlg-voice").addEventListener("close", () => voice.stopVoice());
+
+voice.watchVoice(
+  (now) => {
+    $("voice-test").textContent = now && $("dlg-voice").open ? "■" : "▶";
+    for (const button of $("log").querySelectorAll("[data-say]")) {
+      const on = sameLine(now, sayItems[Number(button.dataset.say)]);
+      button.classList.toggle("on", on);
+      button.textContent = sayLabel(on);
+    }
+  },
+  (message) => ($("dlg-voice").open ? voiceNote(message) : showError(`음성: ${message}`)),
+);
 
 $("composer").onsubmit = (e) => {
   e.preventDefault();
@@ -721,6 +939,7 @@ $("btn-undo").onclick = async () => {
   const i = lastUserIndex(s);
   if (i < 0) return;
   const text = parts(s, i)[0];
+  voice.stopVoice();
   s.messages.length = i;
   dropUsageFrom(s, i);
   dropNotesFrom(s, i);
