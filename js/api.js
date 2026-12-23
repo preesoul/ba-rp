@@ -2,8 +2,8 @@
 // the lookup loop: the model asks for a lookup, the page answers it from the
 // data in memory, and the model goes on until it has written its reply.
 
-import Anthropic from "../vendor/anthropic-sdk.js?v=34b6880bd6";
-import { TOOLS, validInput, runTool } from "./prompt.js?v=34b6880bd6";
+import Anthropic from "../vendor/anthropic-sdk.js?v=bb67a876bf";
+import { TOOLS, validInput, runTool } from "./prompt.js?v=bb67a876bf";
 
 export { Anthropic };
 

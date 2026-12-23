@@ -1,10 +1,10 @@
 // The page: sessions, the chat log, the dialogs.
 
-import * as data from "./data.js?v=34b6880bd6";
-import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=34b6880bd6";
-import FACES from "./faces.js?v=34b6880bd6";
-import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=34b6880bd6";
-import * as voice from "./voice.js?v=34b6880bd6";
+import * as data from "./data.js?v=bb67a876bf";
+import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=bb67a876bf";
+import FACES from "./faces.js?v=bb67a876bf";
+import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=bb67a876bf";
+import * as voice from "./voice.js?v=bb67a876bf";
 
 const $ = (id) => document.getElementById(id);
 // free.html: no character data and no lookups; the user writes the whole setup.
@@ -41,6 +41,10 @@ const state = {
     translationModel: "",
     // The user's own voice picks and speaking styles, by character.
     voices: {},
+    // One voice of the account for every character without their own pick ("" is the table's voices), and the account's voices as last listed.
+    voiceAll: "",
+    voiceAllName: "",
+    myVoices: [],
     xiBase: "",
     ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"),
   },
@@ -473,6 +477,17 @@ function fillModels() {
   sel.value = state.settings.model;
 }
 
+function fillMyVoices() {
+  const mine = Array.isArray(state.settings.myVoices) ? state.settings.myVoices : [];
+  const option = (v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name)}${v.about ? ` (${escapeHtml(v.about)})` : ""}</option>`;
+  const all = state.settings.voiceAll || "";
+  const list = !all || mine.some((v) => v.id === all) ? mine : [{ id: all, name: state.settings.voiceAllName || all }, ...mine];
+  $("set-voice-all").innerHTML = `<option value="">캐릭터별 지정 음성 (ElevenLabs 유료 플랜 필요)</option>` + list.map(option).join("");
+  $("set-voice-all").value = all;
+  $("voice-mine").innerHTML =
+    `<option value="">${mine.length ? "내 계정 음성에서 고르기…" : "설정에서 '내 음성 불러오기'를 먼저 눌러 주세요"}</option>` + mine.map(option).join("");
+}
+
 function fillVoiceModels() {
   const sel = $("set-voice-model");
   const models = state.settings.voiceModels?.length ? state.settings.voiceModels : voice.VOICE_MODELS;
@@ -499,6 +514,7 @@ function openSettings() {
   $("set-voice-when").value = state.settings.voiceWhen;
   if (!$("set-voice-when").value) $("set-voice-when").value = "auto";
   $("set-xi-base").value = state.settings.xiBase || "";
+  fillMyVoices();
   $("set-voice-lang").value = state.settings.voiceLanguage ?? "ja";
   if ($("set-voice-lang").selectedIndex < 0) $("set-voice-lang").value = "";
   const chat = state.settings.models?.length ? state.settings.models : DEFAULT_MODELS;
@@ -731,6 +747,8 @@ $("set-save").onclick = () => {
     voiceWhen: $("set-voice-when").value || "auto",
     voiceModel: $("set-voice-model").value || voice.DEFAULT_VOICE_MODEL,
     voiceLanguage: $("set-voice-lang").value,
+    voiceAll: $("set-voice-all").value,
+    voiceAllName: $("set-voice-all").value ? $("set-voice-all").selectedOptions[0]?.textContent.replace(/ \([^()]*\)$/, "") || "" : "",
     translationModel: $("set-voice-translator").value,
     xiBase: $("set-xi-base").value.trim(),
   });
@@ -753,6 +771,25 @@ $("set-models").onclick = async () => {
     note.textContent = `모델 ${models.length}개를 불러왔습니다. 키가 정상입니다.`;
   } catch (err) {
     note.textContent = explain(err);
+  }
+};
+
+$("set-voice-mine").onclick = async () => {
+  const note = $("set-voice-all-note");
+  const xiKey = $("set-xi-key").value.trim();
+  if (!xiKey) return (note.textContent = "ElevenLabs 키를 먼저 넣어 주세요.");
+  note.textContent = "불러오는 중…";
+  try {
+    const mine = await voice.listMyVoices({ xiKey, xiBase: $("set-xi-base").value.trim() });
+    if (!mine.length) throw new Error("계정에 음성이 없습니다.");
+    const picked = $("set-voice-all").value;
+    state.settings.myVoices = mine;
+    fillMyVoices();
+    $("set-voice-all").value = picked;
+    if ($("set-voice-all").selectedIndex < 0) $("set-voice-all").value = "";
+    note.textContent = `내 계정의 음성 ${mine.length}개를 불러왔습니다. 하나를 고르고 저장하면 모든 캐릭터가 그 음성으로 말합니다.`;
+  } catch (err) {
+    note.textContent = err instanceof TypeError ? "ElevenLabs에 연결하지 못했습니다." : err.message;
   }
 };
 
@@ -799,9 +836,12 @@ function drawVoice() {
     ? "지금: 음성 없음으로 꺼 둠"
     : !now
       ? "지금: 지정된 음성이 없습니다. 아래에 음성 ID를 넣으면 이 캐릭터도 말합니다."
-      : now.own
+      : now.from === "own"
         ? `지금: ${now.name} (직접 고른 음성)`
-        : `지금: 기본 지정 음성 (${now.id})`;
+        : now.from === "all"
+          ? `지금: ${now.name} (설정의 기본 음성, 모든 캐릭터 공통)`
+          : `지금: 캐릭터별 지정 음성 (${now.id})`;
+  $("voice-mine").value = "";
   $("voice-style").value = now?.style ?? (typeof own?.style === "string" ? own.style : "");
   $("voice-reset").disabled = !own;
   $("voice-off").disabled = !!own?.off || (!now && !own);
@@ -862,6 +902,13 @@ $("voice-pick").onclick = async () => {
   setVoice(charId, { id, name: name || id, off: undefined });
   $("voice-paste").value = "";
   voiceNote(name ? `'${name}' 음성으로 바꿨습니다.` : "음성을 바꿨습니다. 이름은 확인하지 못했으니 들어 보기로 확인해 주세요.");
+};
+$("voice-mine").onchange = () => {
+  const id = $("voice-mine").value;
+  const picked = (state.settings.myVoices || []).find((v) => v.id === id);
+  if (!picked) return;
+  setVoice($("voice-char").value, { id, name: picked.name, off: undefined });
+  voiceNote(`'${picked.name}' 음성으로 바꿨습니다.`);
 };
 $("voice-style-save").onclick = () => {
   setVoice($("voice-char").value, { style: $("voice-style").value.replace(/\s+/g, " ").trim() });

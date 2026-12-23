@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>키보토스 대화</title>
-  <link rel="stylesheet" href="css/style.css?v=34b6880bd6">
+  <link rel="stylesheet" href="css/style.css?v=bb67a876bf">
 </head>
 <body>
 <div id="app">
@@ -148,6 +148,13 @@
       </div>
       <small id="set-voice-note"></small>
     </label>
+    <label>기본 음성
+      <div class="row">
+        <select id="set-voice-all"></select>
+        <button id="set-voice-mine" type="button">내 음성 불러오기</button>
+      </div>
+      <small id="set-voice-all-note">캐릭터별 지정 음성은 ElevenLabs 라이브러리 음성이라 유료 플랜에서만 나옵니다. 무료 플랜이면 내 계정의 음성 하나를 골라 모든 캐릭터가 그 음성으로 말하게 합니다. 말투 지시는 캐릭터마다 그대로 붙고, 캐릭터별 음성에서 따로 고를 수도 있습니다.</small>
+    </label>
     <label>말할 언어
       <select id="set-voice-lang">
         <option value="ja">일본어로 옮겨서 말하기</option>
@@ -201,6 +208,7 @@
         <input id="voice-paste" type="text" autocomplete="off" spellcheck="false" placeholder="음성 ID나 라이브러리 링크">
         <button id="voice-pick" type="button">적용</button>
       </div>
+      <select id="voice-mine" aria-label="내 계정 음성에서 고르기"></select>
       <small><a href="https://elevenlabs.io/app/voice-library" target="_blank" rel="noopener">ElevenLabs 음성 라이브러리</a>에서 찾아서 미리 들어 보고, 그 음성의 ID나 링크를 붙여 넣습니다. 라이브러리의 기성 음성만 쓰고, 목소리를 복제하지 않습니다.</small>
     </label>
     <label>말투 지시 (영어 몇 단어)
@@ -261,6 +269,6 @@
   </form>
 </dialog>
 
-<script type="module" src="js/app.js?v=34b6880bd6"></script>
+<script type="module" src="js/app.js?v=bb67a876bf"></script>
 </body>
 </html>

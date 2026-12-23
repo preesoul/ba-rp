@@ -5,8 +5,8 @@
 // square brackets opens it to say how they speak. Only the words they say are
 // read, never actions or narration. Nobody's recorded voice is cloned.
 
-import VOICES from "./voices.js?v=34b6880bd6";
-import { makeClient, NO_EFFORT } from "./api.js?v=34b6880bd6";
+import VOICES from "./voices.js?v=bb67a876bf";
+import { makeClient, NO_EFFORT } from "./api.js?v=bb67a876bf";
 
 const API = "https://api.elevenlabs.io";
 export const LIBRARY_URL = "https://elevenlabs.io/app/voice-library";
@@ -23,20 +23,24 @@ const KEEP = 200;
 const TRIM = 50;
 
 /**
- * A character's voice: {id, name, style, own}. The user's own pick or style
- * (settings.voices[charId]: {id, name, style, off}) goes over the table's.
+ * A character's voice: {id, name, style, from}. Their own pick
+ * (settings.voices[charId]: {id, name, style, off}) goes first, then the one
+ * voice set for everybody (settings.voiceAll, for an account that cannot use
+ * library voices), then the table's. The speaking style is theirs either way.
  */
 export function voiceFor(settings, charId) {
+  if (!charId) return null;
   const own = Object.hasOwn(settings.voices || {}, charId) ? settings.voices[charId] : null;
   const preset = Object.hasOwn(VOICES, charId) ? VOICES[charId] : null;
   if (own?.off) return null;
-  const id = own?.id || preset?.[0];
+  const all = typeof settings.voiceAll === "string" ? settings.voiceAll : "";
+  const id = own?.id || all || preset?.[0];
   if (!id) return null;
   return {
     id,
-    name: own?.id ? own.name || own.id : "",
+    name: own?.id ? own.name || own.id : all ? settings.voiceAllName || all : "",
     style: typeof own?.style === "string" ? own.style : preset?.[1] || "",
-    own: !!own?.id,
+    from: own?.id ? "own" : all ? "all" : "preset",
   };
 }
 export const presetCount = Object.keys(VOICES).length;
@@ -68,7 +72,9 @@ const PIECE = 600;
 function pieces(text) {
   const out = [];
   let now = "";
-  for (const sentence of text.match(/[.!?。！？…\n]*[^.!?。！？…\n]+[.!?。！？…\n]*\s*/g) || [text]) {
+  if (text.length <= PIECE) return [text];
+  // Every character lands in a sentence: words up to their closing marks, or the words left at the end.
+  for (const sentence of text.match(/[^.!?。！？…\n]*[.!?。！？…\n]+\s*|[^.!?。！？…\n]+$/g) || [text]) {
     if (now && now.length + sentence.length > PIECE) {
       out.push(now.trim());
       now = "";
@@ -104,6 +110,10 @@ async function problem(response) {
     // Not JSON: the text as it came.
   }
   if (response.status === 401) return "ElevenLabs 키가 거부됐습니다. 설정에서 키를 확인해 주세요.";
+  if (response.status === 402)
+    return /library/i.test(said)
+      ? "ElevenLabs 무료 플랜에서는 라이브러리 음성을 API로 쓸 수 없습니다. 설정의 '기본 음성'에서 내 계정의 음성을 고르거나, ElevenLabs 플랜을 올려야 합니다."
+      : `지금 ElevenLabs 플랜으로는 쓸 수 없습니다: ${said}`;
   if (response.status === 429) return "ElevenLabs 요청 한도에 걸렸습니다. 잠시 뒤에 다시 눌러 주세요.";
   return `ElevenLabs 오류 ${response.status}: ${said}`;
 }
@@ -120,6 +130,26 @@ export async function listVoiceModels(settings) {
   return (Array.isArray(listed) ? listed : [])
     .filter((m) => m && m.can_do_text_to_speech === true && typeof m.model_id === "string" && takesCue(m.model_id))
     .map((m) => ({ id: m.model_id, name: typeof m.name === "string" && m.name ? m.name : m.model_id }));
+}
+
+const KINDS = { premade: "기본", generated: "디자인", cloned: "복제", professional: "전문" };
+
+/** The voices of the account, the ones it can speak with: [{id, name, about}]. */
+export async function listMyVoices(settings) {
+  const out = [];
+  let token = "";
+  for (let page = 0; page < 5; page++) {
+    const got = await get(settings, `/v2/voices?page_size=100&include_total_count=false${token ? `&next_page_token=${encodeURIComponent(token)}` : ""}`);
+    for (const one of Array.isArray(got?.voices) ? got.voices : []) {
+      if (typeof one?.voice_id !== "string" || out.some((had) => had.id === one.voice_id)) continue;
+      const labels = one.labels && typeof one.labels === "object" ? one.labels : {};
+      const about = [KINDS[one.category] ?? one.category, labels.gender, labels.age, labels.accent].filter((x) => typeof x === "string" && x).join(", ");
+      out.push({ id: one.voice_id, name: typeof one.name === "string" && one.name ? one.name : one.voice_id, about });
+    }
+    token = got?.has_more && typeof got.next_page_token === "string" ? got.next_page_token : "";
+    if (!token) break;
+  }
+  return out;
 }
 
 /** The voice id in what someone pasted: the id itself, or a Voice Library link with one. */
@@ -224,6 +254,15 @@ async function keep(key, blob, said) {
 
 /** How many clips this browser keeps. */
 export const keptClips = async () => (await store("readonly", (clips) => clips.count())) ?? 0;
+/** A clip that would not play is not kept: the next press makes it again. */
+async function drop(url) {
+  for (const [key, kept] of urls) {
+    if (kept !== url) continue;
+    urls.delete(key);
+    URL.revokeObjectURL(url);
+    await store("readwrite", (clips) => clips.delete(key));
+  }
+}
 export async function forgetClips() {
   for (const url of urls.values()) URL.revokeObjectURL(url);
   urls.clear();
@@ -247,7 +286,20 @@ async function clipUrl(settings, item, signal) {
   const work = (async () => {
     let blob = (await store("readonly", (clips) => clips.get(key)))?.blob;
     if (!blob) {
-      const words = into ? await translate(settings, item.text, into, item.speaker, signal) : item.text;
+      const words = into
+        ? await translate(settings, item.text, into, item.speaker, signal).catch((err) => {
+            if (signal?.aborted) throw err;
+            throw new Error(
+              err?.status === 401
+                ? "대사 번역: Anthropic 키가 거부됐습니다."
+                : err?.status
+                  ? `대사 번역에 실패했습니다 (Anthropic 오류 ${err.status}).`
+                  : /번역 모델/.test(err?.message || "")
+                    ? err.message
+                    : "대사 번역 요청이 연결되지 않았습니다. 네트워크를 확인해 주세요.",
+            );
+          })
+        : item.text;
       const said = cue ? `${cue} ${words}` : words;
       const response = await fetch(`${base(settings)}/v1/text-to-speech/${encodeURIComponent(voice.id)}?output_format=mp3_44100_128`, {
         method: "POST",
@@ -337,6 +389,7 @@ export async function say(settings, items) {
       if (i + 1 < lines.length) make(i + 1).catch(() => {});
       audio.src = url;
       const done = ended();
+      done.catch(() => drop(url));
       // Heard below; a clip that cannot be decoded must not also be an unhandled rejection.
       done.catch(() => {});
       await audio.play();
