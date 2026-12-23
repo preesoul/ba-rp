@@ -144,3 +144,12 @@ dialog details summary { cursor: pointer; color: var(--muted); font-size: 13px; 
 dialog .row button { white-space: nowrap; flex: none; }
 dialog .row input, dialog .row select { min-width: 0; }
 #voice-mine { margin-top: 6px; }
+#voice-find-row { margin-top: 6px; }
+#voice-find-row input { flex: 1; }
+#voice-found { list-style: none; margin: 6px 0 0; padding: 0; max-height: 220px; overflow-y: auto; }
+#voice-found:empty { display: none; }
+#voice-found li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line, #2a2f3a); }
+#voice-found li > div:first-child { min-width: 0; }
+#voice-found small.desc { display: block; }
+#voice-find-row select { flex: none; width: auto; }
+#voice-find-row input { min-width: 0; width: auto; }

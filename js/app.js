@@ -1,10 +1,10 @@
 // The page: sessions, the chat log, the dialogs.
 
-import * as data from "./data.js?v=ad7387e178";
-import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=ad7387e178";
-import FACES from "./faces.js?v=ad7387e178";
-import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=ad7387e178";
-import * as voice from "./voice.js?v=ad7387e178";
+import * as data from "./data.js?v=c3b00719ed";
+import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=c3b00719ed";
+import FACES from "./faces.js?v=c3b00719ed";
+import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=c3b00719ed";
+import * as voice from "./voice.js?v=c3b00719ed";
 
 const $ = (id) => document.getElementById(id);
 // free.html: no character data and no lookups; the user writes the whole setup.
@@ -922,6 +922,53 @@ $("voice-mine").onchange = () => {
   voiceNote(`'${picked.name}' 음성으로 바꿨습니다.`);
 };
 $("voice-mood").onchange = () => drawVoice();
+
+// The Voice Library, searched from here: a sample of each voice to hear for nothing, and one press to give it to the character.
+let found = [];
+function drawFound() {
+  const now = voice.speaking()?.preview;
+  $("voice-found").innerHTML = found
+    .map(
+      (v, i) =>
+        `<li><div><b>${escapeHtml(v.name)}</b>${v.about ? ` <small>${escapeHtml(v.about)}</small>` : ""}${v.description ? `<small class="desc">${escapeHtml(v.description)}</small>` : ""}</div>` +
+        `<div class="row">${v.preview ? `<button type="button" data-preview="${i}" aria-label="미리 듣기">${now === v.preview ? "■" : "▶"}</button>` : ""}<button type="button" data-apply="${i}">적용</button></div></li>`,
+    )
+    .join("");
+}
+$("voice-find-go").onclick = async () => {
+  if (!state.settings.xiKey) return voiceNote("설정에 ElevenLabs API 키를 넣어야 찾을 수 있습니다.");
+  voiceNote("라이브러리에서 찾는 중…");
+  try {
+    found = await voice.searchLibrary(state.settings, $("voice-find").value, $("voice-find-lang").value);
+    voiceNote(found.length ? `${found.length}개를 찾았습니다. ▶ 미리 듣기는 크레딧이 들지 않습니다.` : "맞는 음성이 없습니다. 영어 단어로, 또는 언어를 '전체'로 바꿔서 찾아 보세요.");
+  } catch (err) {
+    found = [];
+    voiceNote(err instanceof TypeError ? "ElevenLabs에 연결하지 못했습니다." : err.message);
+  }
+  drawFound();
+};
+$("voice-found").addEventListener("click", (e) => {
+  const hearIt = e.target.closest("[data-preview]");
+  const apply = e.target.closest("[data-apply]");
+  if (hearIt) {
+    const url = found[Number(hearIt.dataset.preview)]?.preview;
+    if (voice.speaking()?.preview === url) voice.stopVoice();
+    else voice.hear(url);
+  } else if (apply) {
+    const picked = found[Number(apply.dataset.apply)];
+    if (!picked) return;
+    setVoice($("voice-char").value, { id: picked.id, name: picked.name, off: undefined });
+    voiceNote(`'${picked.name}' 음성으로 바꿨습니다. 아래 들어 보기로 대사를 확인해 보세요.`);
+  }
+});
+// Enter in a field of this box does that field's work, and does not close the box.
+for (const [field, button] of [["voice-find", "voice-find-go"], ["voice-paste", "voice-pick"], ["voice-line", "voice-test"]]) {
+  $(field).addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();
+    $(button).click();
+  });
+}
 $("voice-style-save").onclick = () => {
   setVoice($("voice-char").value, { style: $("voice-style").value.replace(/\s+/g, " ").trim() });
   voiceNote("말투 지시를 저장했습니다.");
@@ -945,7 +992,8 @@ $("dlg-voice").addEventListener("close", () => voice.stopVoice());
 
 voice.watchVoice(
   (now) => {
-    $("voice-test").textContent = now && $("dlg-voice").open ? "■" : "▶";
+    $("voice-test").textContent = now && !now.preview && $("dlg-voice").open ? "■" : "▶";
+    if ($("dlg-voice").open) drawFound();
     for (const button of $("log").querySelectorAll("[data-say]")) {
       const on = sameLine(now, sayItems[Number(button.dataset.say)]);
       button.classList.toggle("on", on);

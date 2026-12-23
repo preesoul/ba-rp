@@ -5,8 +5,8 @@
 // square brackets opens it to say how they speak. Only the words they say are
 // read, never actions or narration. Nobody's recorded voice is cloned.
 
-import VOICES from "./voices.js?v=ad7387e178";
-import { makeClient, NO_EFFORT } from "./api.js?v=ad7387e178";
+import VOICES from "./voices.js?v=c3b00719ed";
+import { makeClient, NO_EFFORT } from "./api.js?v=c3b00719ed";
 
 const API = "https://api.elevenlabs.io";
 export const LIBRARY_URL = "https://elevenlabs.io/app/voice-library";
@@ -202,6 +202,31 @@ export async function listMyVoices(settings) {
     if (!token) break;
   }
   return out;
+}
+
+/**
+ * The Voice Library's most used voices that match `query` (words of a name or
+ * description) in `language`: one page of them, [{id, name, about, description, preview}].
+ * `preview` is the sample ElevenLabs keeps of the voice, which costs nothing to hear.
+ */
+export async function searchLibrary(settings, query, language) {
+  const params = new URLSearchParams({
+    page_size: "15",
+    sort: "cloned_by_count",
+    ...(query.trim() ? { search: query.trim() } : {}),
+    ...(language ? { language } : {}),
+  });
+  const found = await get(settings, `/v1/shared-voices?${params}`);
+  const word = (x) => (typeof x === "string" && x.trim() ? x.trim() : "");
+  return (Array.isArray(found?.voices) ? found.voices : [])
+    .filter((one) => typeof one?.voice_id === "string" && /^[A-Za-z0-9]{20}$/.test(one.voice_id))
+    .map((one) => ({
+      id: one.voice_id,
+      name: word(one.name) || one.voice_id,
+      about: [one.gender, one.age, one.accent, one.language].map(word).filter(Boolean).join(", "),
+      description: word(one.description).slice(0, 140),
+      preview: /^https?:\/\//.test(word(one.preview_url)) ? one.preview_url : "",
+    }));
 }
 
 /** The voice id in what someone pasted: the id itself, or a Voice Library link with one. */
@@ -405,6 +430,29 @@ export function stopVoice() {
   if (current) {
     current = null;
     onChange(null);
+  }
+}
+
+/** Plays a voice's sample, in place of whatever was being said. What is "being said" is then {preview: url}. */
+export async function hear(url) {
+  stopVoice();
+  if (!audio || !url) return;
+  const mine = ++run;
+  current = { preview: url };
+  onChange(current);
+  try {
+    audio.src = url;
+    const done = ended();
+    done.catch(() => {});
+    await audio.play();
+    await done;
+  } catch (err) {
+    if (mine === run) onError(err?.name === "NotAllowedError" ? "브라우저가 재생을 막았습니다. 한 번 더 눌러 주세요." : "이 미리 듣기를 재생하지 못했습니다.");
+  } finally {
+    if (mine === run) {
+      current = null;
+      onChange(null);
+    }
   }
 }
 
