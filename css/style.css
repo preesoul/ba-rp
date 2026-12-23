@@ -153,3 +153,6 @@ dialog .row input, dialog .row select { min-width: 0; }
 #voice-found small.desc { display: block; }
 #voice-find-row select { flex: none; width: auto; }
 #voice-find-row input { min-width: 0; width: auto; }
+#voice-designed { list-style: none; margin: 6px 0 0; padding: 0; }
+#voice-designed:empty { display: none; }
+#voice-designed li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); }

@@ -1,10 +1,10 @@
 // The page: sessions, the chat log, the dialogs.
 
-import * as data from "./data.js?v=c3b00719ed";
-import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=c3b00719ed";
-import FACES from "./faces.js?v=c3b00719ed";
-import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=c3b00719ed";
-import * as voice from "./voice.js?v=c3b00719ed";
+import * as data from "./data.js?v=762ddefea7";
+import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=762ddefea7";
+import FACES from "./faces.js?v=762ddefea7";
+import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=762ddefea7";
+import * as voice from "./voice.js?v=762ddefea7";
 
 const $ = (id) => document.getElementById(id);
 // free.html: no character data and no lookups; the user writes the whole setup.
@@ -961,6 +961,74 @@ $("voice-found").addEventListener("click", (e) => {
     voiceNote(`'${picked.name}' 음성으로 바꿨습니다. 아래 들어 보기로 대사를 확인해 보세요.`);
   }
 });
+// A new voice from a description of the character. Candidates cost credits to make and are heard here; one is kept on the account when chosen.
+let designed = [];
+let designedFor = "";
+function drawDesigned() {
+  const now = voice.speaking()?.preview;
+  $("voice-designed").innerHTML = designed
+    .map(
+      (v, i) =>
+        `<li><div><b>후보 ${i + 1}</b>${v.seconds ? ` <small>${v.seconds.toFixed(1)}초</small>` : ""}</div>` +
+        `<div class="row"><button type="button" data-preview="${i}" aria-label="후보 듣기">${now === v.url ? "■" : "▶"}</button><button type="button" data-keep="${i}">이 음성으로</button></div></li>`,
+    )
+    .join("");
+}
+const designText = () => $("voice-design").value.replace(/\s+/g, " ").trim();
+$("voice-design-draft").onclick = () => {
+  const id = $("voice-char").value;
+  $("voice-design").value = voice.designDraft(id, data.characters().find((c) => c.id === id)?.summary);
+  voiceNote("초안을 채웠습니다. 캐릭터의 톤, 높낮이, 말하는 속도에 맞게 고친 뒤 후보를 만드세요.");
+};
+$("voice-design-go").onclick = async () => {
+  const description = designText();
+  if (!state.settings.xiKey) return voiceNote("설정에 ElevenLabs API 키를 넣어야 만들 수 있습니다.");
+  if (description.length < voice.DESIGN_MIN) return voiceNote(`묘사를 ${voice.DESIGN_MIN}자 이상 적어 주세요. '초안 채우기'로 시작할 수 있습니다.`);
+  if (description.length > voice.DESIGN_MAX) return voiceNote(`묘사는 ${voice.DESIGN_MAX}자까지입니다.`);
+  if (voice.asksForAPerson(description)) return voiceNote("실존 인물이나 성우의 목소리를 따라 하라는 묘사로는 만들지 않습니다. 캐릭터의 톤과 말투만 적어 주세요.");
+  $("voice-design-go").disabled = true;
+  voiceNote("후보를 만드는 중… 20초쯤 걸릴 수 있습니다.");
+  try {
+    voice.stopVoice();
+    designed = await voice.designVoices(state.settings, description);
+    designedFor = description;
+    voiceNote(designed.length ? `후보 ${designed.length}개를 만들었습니다. 들어 보고 하나를 고르면 내 계정에 저장되고 이 캐릭터의 음성이 됩니다.` : "후보가 만들어지지 않았습니다. 묘사를 바꿔 다시 해 보세요.");
+  } catch (err) {
+    designed = [];
+    voiceNote(err instanceof TypeError ? "ElevenLabs에 연결하지 못했습니다." : err.message);
+  } finally {
+    $("voice-design-go").disabled = false;
+  }
+  drawDesigned();
+};
+$("voice-designed").addEventListener("click", async (e) => {
+  const hearIt = e.target.closest("[data-preview]");
+  const keep = e.target.closest("[data-keep]");
+  if (hearIt) {
+    const url = designed[Number(hearIt.dataset.preview)]?.url;
+    if (voice.speaking()?.preview === url) voice.stopVoice();
+    else voice.hear(url);
+  } else if (keep && !keep.disabled) {
+    const picked = designed[Number(keep.dataset.keep)];
+    const charId = $("voice-char").value;
+    const who = data.characters().find((c) => c.id === charId);
+    if (!picked || !who) return;
+    for (const button of $("voice-designed").querySelectorAll("[data-keep]")) button.disabled = true;
+    voiceNote("음성을 저장하는 중…");
+    try {
+      const made = await voice.saveDesigned(state.settings, picked.id, `BA ${who.en}`.slice(0, 60), designedFor);
+      state.settings.myVoices = [{ id: made.id, name: made.name, about: "디자인" }, ...(state.settings.myVoices || []).filter((v) => v.id !== made.id)];
+      designed = [];
+      setVoice(charId, { id: made.id, name: made.name, off: undefined });
+      fillMyVoices();
+      voiceNote(`'${made.name}' 음성을 내 계정에 저장하고 이 캐릭터에 적용했습니다. 아래 들어 보기로 대사를 확인해 보세요.`);
+    } catch (err) {
+      voiceNote(err instanceof TypeError ? "ElevenLabs에 연결하지 못했습니다." : err.message);
+    }
+    drawDesigned();
+  }
+});
+
 // Enter in a field of this box does that field's work, and does not close the box.
 for (const [field, button] of [["voice-find", "voice-find-go"], ["voice-paste", "voice-pick"], ["voice-line", "voice-test"]]) {
   $(field).addEventListener("keydown", (e) => {
@@ -993,7 +1061,10 @@ $("dlg-voice").addEventListener("close", () => voice.stopVoice());
 voice.watchVoice(
   (now) => {
     $("voice-test").textContent = now && !now.preview && $("dlg-voice").open ? "■" : "▶";
-    if ($("dlg-voice").open) drawFound();
+    if ($("dlg-voice").open) {
+      drawFound();
+      drawDesigned();
+    }
     for (const button of $("log").querySelectorAll("[data-say]")) {
       const on = sameLine(now, sayItems[Number(button.dataset.say)]);
       button.classList.toggle("on", on);

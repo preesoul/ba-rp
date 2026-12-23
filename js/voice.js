@@ -5,8 +5,8 @@
 // square brackets opens it to say how they speak. Only the words they say are
 // read, never actions or narration. Nobody's recorded voice is cloned.
 
-import VOICES from "./voices.js?v=c3b00719ed";
-import { makeClient, NO_EFFORT } from "./api.js?v=c3b00719ed";
+import VOICES from "./voices.js?v=762ddefea7";
+import { makeClient, NO_EFFORT } from "./api.js?v=762ddefea7";
 
 const API = "https://api.elevenlabs.io";
 export const LIBRARY_URL = "https://elevenlabs.io/app/voice-library";
@@ -149,7 +149,8 @@ async function problem(response) {
   let said = body.slice(0, 200);
   try {
     const detail = JSON.parse(body).detail;
-    said = typeof detail === "string" ? detail : detail?.message || said;
+    // A refused field comes as a list: [{loc, msg, type}].
+    said = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((one) => one?.msg).filter(Boolean).join("; ") || said : detail?.message || said;
   } catch {
     // Not JSON: the text as it came.
   }
@@ -158,6 +159,8 @@ async function problem(response) {
     return /library/i.test(said)
       ? "ElevenLabs 무료 플랜에서는 라이브러리 음성을 API로 쓸 수 없습니다. 설정의 '기본 음성'에서 내 계정의 음성을 고르거나, ElevenLabs 플랜을 올려야 합니다."
       : `지금 ElevenLabs 플랜으로는 쓸 수 없습니다: ${said}`;
+  if (/maximum amount of custom voices|voice_limit/i.test(body))
+    return "계정의 음성 칸이 가득 찼습니다. ElevenLabs 사이트의 Voices에서 안 쓰는 음성을 지우거나 플랜을 올려야 저장할 수 있습니다.";
   if (response.status === 429) return "ElevenLabs 요청 한도에 걸렸습니다. 잠시 뒤에 다시 눌러 주세요.";
   return `ElevenLabs 오류 ${response.status}: ${said}`;
 }
@@ -227,6 +230,82 @@ export async function searchLibrary(settings, query, language) {
       description: word(one.description).slice(0, 140),
       preview: /^https?:\/\//.test(word(one.preview_url)) ? one.preview_url : "",
     }));
+}
+
+// --- a voice made from a description -------------------------------------------
+// ElevenLabs' Voice Design makes a new voice from words about how it sounds. It
+// is nobody's voice: the description is of the character, never of a person.
+
+// The design model of the same generation as the model that speaks.
+export const designModel = (settings) => (/^eleven_v4/.test(settings.voiceModel || DEFAULT_VOICE_MODEL) ? "eleven_ttv_v4" : "eleven_ttv_v3");
+export const DESIGN_MIN = 20;
+export const DESIGN_MAX = 1000;
+// What a candidate says, in the language the lines are spoken in. Each is over the 100 characters a sample needs.
+const SAMPLES = {
+  ja: "先生、おはようございます。今日もいい天気ですね。えっと、少しだけお時間いいですか？実は相談したいことがあって……あ、でも急ぎじゃないので、お仕事が終わってからで大丈夫です。それじゃあ、またあとで。楽しみにしていますね。",
+  ko: "선생님, 안녕하세요. 오늘도 날씨가 좋네요. 저기, 잠깐 시간 괜찮으세요? 사실 상담하고 싶은 게 있어서요. 아, 그래도 급한 건 아니니까 일이 끝난 다음에 해도 괜찮아요. 그럼 이따가 봬요. 기다리고 있을게요.",
+  en: "Good morning, Sensei. The weather is lovely again today, is it not? Um, do you have a moment? There is something I wanted to ask you about. Oh, but it is not urgent, so after work is fine. See you later, then.",
+};
+
+/** Words that ask for a real person's voice. A description with them is not sent. */
+const A_PERSON = /성우|목소리\s*연기|voice\s*actor|voice\s*actress|seiyuu|\bCV\b|声優|sounds?\s+like|in the voice of|impression of|imitat|clone|똑같|흉내/i;
+export const asksForAPerson = (description) => A_PERSON.test(description);
+
+/** A description to start from: what the table says of how the character sounds. */
+export function designDraft(charId, summary) {
+  // In the order ElevenLabs' guide gives: language, who, quality, persona, emotion, then how it sounds.
+  const style = Object.hasOwn(VOICES, charId) ? VOICES[charId][1] : "";
+  const male = /\b(he|his|him|man|boy)\b/i.test(summary || "");
+  const feel = shortStyle(style);
+  return [
+    "Native Japanese.",
+    male ? "Male, adult." : "Female, late teens.",
+    "Studio quality.",
+    `Persona: ${male ? "a character of an anime-style game" : "a high-school girl of an anime-style game"}.`,
+    feel ? `Emotion: ${feel}.` : "",
+    style ? `${style[0].toUpperCase()}${style.slice(1)}.` : "Describe the timbre, pitch and pacing of the voice here.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const samples = new Set();
+/**
+ * Candidate voices for a description: [{id, url, seconds}], each with a sample to
+ * hear. Nothing is kept on the account until one is saved.
+ */
+export async function designVoices(settings, description) {
+  for (const url of samples) URL.revokeObjectURL(url);
+  samples.clear();
+  const text = SAMPLES[settings.voiceLanguage] ?? null;
+  const response = await fetch(`${base(settings)}/v1/text-to-voice/design`, {
+    method: "POST",
+    headers: { "xi-api-key": settings.xiKey, "content-type": "application/json" },
+    body: JSON.stringify({ voice_description: description, model_id: designModel(settings), ...(text ? { text } : { auto_generate_text: true }) }),
+  });
+  if (!response.ok) throw new Error(await problem(response));
+  const got = await response.json();
+  return (Array.isArray(got?.previews) ? got.previews : [])
+    .filter((one) => typeof one?.generated_voice_id === "string" && typeof one.audio_base_64 === "string")
+    .map((one) => {
+      const bytes = Uint8Array.from(atob(one.audio_base_64), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: typeof one.media_type === "string" ? one.media_type : "audio/mpeg" }));
+      samples.add(url);
+      return { id: one.generated_voice_id, url, seconds: Number.isFinite(one.duration_secs) ? one.duration_secs : 0 };
+    });
+}
+
+/** Keeps a candidate as a voice of the account: {id, name}. */
+export async function saveDesigned(settings, candidateId, name, description) {
+  const response = await fetch(`${base(settings)}/v1/text-to-voice`, {
+    method: "POST",
+    headers: { "xi-api-key": settings.xiKey, "content-type": "application/json" },
+    body: JSON.stringify({ voice_name: name, voice_description: description, generated_voice_id: candidateId }),
+  });
+  if (!response.ok) throw new Error(await problem(response));
+  const made = await response.json();
+  if (typeof made?.voice_id !== "string") throw new Error("ElevenLabs가 만든 음성의 ID를 알려 주지 않았습니다.");
+  return { id: made.voice_id, name: typeof made.name === "string" && made.name ? made.name : name };
 }
 
 /** The voice id in what someone pasted: the id itself, or a Voice Library link with one. */
