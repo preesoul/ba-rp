@@ -141,3 +141,5 @@ dialog details summary { cursor: pointer; color: var(--muted); font-size: 13px; 
 #btn-setup { padding-left: 10px; padding-right: 10px; }
 .msg.bot .who .say { border: 0; background: none; padding: 0 6px; font-size: 13px; line-height: 1; color: var(--muted); vertical-align: baseline; }
 .msg.bot .who .say.on { color: var(--accent); }
+dialog .row button { white-space: nowrap; flex: none; }
+dialog .row input, dialog .row select { min-width: 0; }
