@@ -5,8 +5,8 @@
 // square brackets opens it to say how they speak. Only the words they say are
 // read, never actions or narration. Nobody's recorded voice is cloned.
 
-import VOICES from "./voices.js?v=bb67a876bf";
-import { makeClient, NO_EFFORT } from "./api.js?v=bb67a876bf";
+import VOICES from "./voices.js?v=ad7387e178";
+import { makeClient, NO_EFFORT } from "./api.js?v=ad7387e178";
 
 const API = "https://api.elevenlabs.io";
 export const LIBRARY_URL = "https://elevenlabs.io/app/voice-library";
@@ -40,6 +40,8 @@ export function voiceFor(settings, charId) {
     id,
     name: own?.id ? own.name || own.id : all ? settings.voiceAllName || all : "",
     style: typeof own?.style === "string" ? own.style : preset?.[1] || "",
+    // A style the user wrote is sent as written; the table's can be shortened.
+    styleOwn: typeof own?.style === "string",
     from: own?.id ? "own" : all ? "all" : "preset",
   };
 }
@@ -54,6 +56,8 @@ export function spoken(text) {
       p
         // An action can run over a line break inside its asterisks.
         .replace(/\*[^*]*\*/g, " ")
+        // So is what stands in round brackets: an aside, not something said.
+        .replace(/\([^()\n]*\)|（[^（）\n]*）/g, " ")
         .split("\n")
         .filter((line) => !/^\s*\[가림[:：]/.test(line))
         // An asterisk left with no partner: what follows it on the line is an action too.
@@ -98,6 +102,46 @@ export function speakingCue(style, mood) {
   return words ? `[${words}]` : "";
 }
 
+// Every character of a request is paid for, the cue included, and the table's
+// styles run to 57 characters on average: more than most lines. Shortened, a
+// style is its first three words that say how the character sounds; the words
+// about pitch stay only when there is nothing else.
+const FILLER = new Set(
+  "a an and the of in to from with than voice texture normal much pitched pitch range delivery shifting starting bursting".split(" "),
+);
+const PITCH = new Set("very slightly high higher low lower mid".split(" "));
+export function shortStyle(style) {
+  const words = [...new Set(String(style ?? "").toLowerCase().match(/[a-z]+/g) || [])].filter((w) => !FILLER.has(w));
+  const manner = words.filter((w) => !PITCH.has(w));
+  return (manner.length ? manner.slice(0, 3) : words.slice(0, 2)).join(manner.length ? ", " : " ");
+}
+
+/** The cue a line of this voice opens with, as the settings have it: settings.voiceCue is "short", "full" or "none". */
+export function cueFor(settings, voice, mood) {
+  if (!takesCue(settings.voiceModel || DEFAULT_VOICE_MODEL)) return "";
+  const how = settings.voiceCue === "full" ? voice.style : settings.voiceCue === "none" ? "" : voice.styleOwn ? voice.style : shortStyle(voice.style);
+  return speakingCue(how, mood);
+}
+
+// What this browser has sent to be spoken this month, in characters.
+const USED = "barp.voice.used";
+const month = () => new Date().toISOString().slice(0, 7);
+export function sentThisMonth() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(USED) || "null");
+    return kept?.month === month() && Number.isFinite(kept.chars) ? kept.chars : 0;
+  } catch {
+    return 0;
+  }
+}
+const count = (chars) => {
+  try {
+    localStorage.setItem(USED, JSON.stringify({ month: month(), chars: sentThisMonth() + chars }));
+  } catch {
+    // No storage: nothing is counted.
+  }
+};
+
 const base = (settings) => (settings.xiBase || API).replace(/\/+$/, "");
 
 async function problem(response) {
@@ -122,6 +166,14 @@ async function get(settings, path) {
   const response = await fetch(`${base(settings)}${path}`, { headers: { "xi-api-key": settings.xiKey } });
   if (!response.ok) throw Object.assign(new Error(await problem(response)), { status: response.status });
   return await response.json();
+}
+
+/** What the account has used and may use this period, in credits: {used, limit, tier}, or null when it does not say. */
+export async function subscription(settings) {
+  const got = await get(settings, "/v1/user/subscription").catch(() => null);
+  return Number.isFinite(got?.character_count) && Number.isFinite(got?.character_limit)
+    ? { used: got.character_count, limit: got.character_limit, tier: typeof got.tier === "string" ? got.tier : "" }
+    : null;
 }
 
 /** The models that speak and take a cue, as ElevenLabs lists them now. */
@@ -278,7 +330,7 @@ async function clipUrl(settings, item, signal) {
   const voice = voiceFor(settings, item.charId);
   if (!voice) throw new Error("이 캐릭터에는 지정된 음성이 없습니다.");
   const model = settings.voiceModel || DEFAULT_VOICE_MODEL;
-  const cue = takesCue(model) ? speakingCue(voice.style, item.mood) : "";
+  const cue = cueFor(settings, voice, item.mood);
   const into = Object.hasOwn(LANGUAGES, settings.voiceLanguage) ? settings.voiceLanguage : "";
   const key = await keyOf([model, voice.id, item.text, cue, into]);
   if (urls.has(key)) return urls.get(key);
@@ -311,6 +363,7 @@ async function clipUrl(settings, item, signal) {
       if (!response.ok) throw new Error(await problem(response));
       blob = await response.blob();
       if (!blob.size) throw new Error("ElevenLabs가 빈 음성을 보냈습니다.");
+      count(said.length);
       keep(key, blob, said);
     }
     const url = URL.createObjectURL(blob);

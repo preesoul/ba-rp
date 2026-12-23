@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>키보토스 대화</title>
-  <link rel="stylesheet" href="css/style.css?v=bb67a876bf">
+  <link rel="stylesheet" href="css/style.css?v=ad7387e178">
 </head>
 <body>
 <div id="app">
@@ -155,6 +155,14 @@
       </div>
       <small id="set-voice-all-note">캐릭터별 지정 음성은 ElevenLabs 라이브러리 음성이라 유료 플랜에서만 나옵니다. 무료 플랜이면 내 계정의 음성 하나를 골라 모든 캐릭터가 그 음성으로 말하게 합니다. 말투 지시는 캐릭터마다 그대로 붙고, 캐릭터별 음성에서 따로 고를 수도 있습니다.</small>
     </label>
+    <label>말투 지시
+      <select id="set-voice-cue">
+        <option value="short">짧게: 핵심 세 단어만 (크레딧 절약)</option>
+        <option value="full">전체: 지정된 지시 그대로</option>
+        <option value="none">없음: 대사만</option>
+      </select>
+      <small>지시도 읽은 글자로 계산됩니다. 전체 지시는 평균 57자라 짧은 대사보다 긴 경우가 많습니다. 캐릭터별 음성에서 직접 쓴 말투는 줄이지 않고 그대로 붙습니다.</small>
+    </label>
     <label>말할 언어
       <select id="set-voice-lang">
         <option value="ja">일본어로 옮겨서 말하기</option>
@@ -172,6 +180,7 @@
     <div class="row">
       <button id="set-voices" type="button">캐릭터별 음성…</button>
     </div>
+    <small id="set-voice-used"></small>
     <details>
       <summary>고급</summary>
       <div class="row">
@@ -213,6 +222,7 @@
     </label>
     <label>말투 지시 (영어 몇 단어)
       <textarea id="voice-style" rows="2" spellcheck="false" placeholder="cheerful, energetic"></textarea>
+      <small id="voice-cue-now"></small>
       <small>모든 대사 앞에 [말투] 로 붙습니다. 음성은 이것을 읽지 않고 연기에만 반영합니다.</small>
     </label>
     <div class="row">
@@ -269,6 +279,6 @@
   </form>
 </dialog>
 
-<script type="module" src="js/app.js?v=bb67a876bf"></script>
+<script type="module" src="js/app.js?v=ad7387e178"></script>
 </body>
 </html>

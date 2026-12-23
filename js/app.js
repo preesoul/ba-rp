@@ -1,10 +1,10 @@
 // The page: sessions, the chat log, the dialogs.
 
-import * as data from "./data.js?v=bb67a876bf";
-import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=bb67a876bf";
-import FACES from "./faces.js?v=bb67a876bf";
-import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=bb67a876bf";
-import * as voice from "./voice.js?v=bb67a876bf";
+import * as data from "./data.js?v=ad7387e178";
+import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=ad7387e178";
+import FACES from "./faces.js?v=ad7387e178";
+import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=ad7387e178";
+import * as voice from "./voice.js?v=ad7387e178";
 
 const $ = (id) => document.getElementById(id);
 // free.html: no character data and no lookups; the user writes the whole setup.
@@ -42,6 +42,8 @@ const state = {
     // The user's own voice picks and speaking styles, by character.
     voices: {},
     // One voice of the account for every character without their own pick ("" is the table's voices), and the account's voices as last listed.
+    // How much of a character's speaking style opens each line: "short", "full" or "none".
+    voiceCue: "short",
     voiceAll: "",
     voiceAllName: "",
     myVoices: [],
@@ -522,6 +524,10 @@ function openSettings() {
     `<option value="">대화 모델과 같게</option>` + chat.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
   $("set-voice-translator").value = state.settings.translationModel || "";
   if ($("set-voice-translator").selectedIndex < 0) $("set-voice-translator").value = "";
+  $("set-voice-cue").value = state.settings.voiceCue || "short";
+  if ($("set-voice-cue").selectedIndex < 0) $("set-voice-cue").value = "short";
+  const sent = voice.sentThisMonth();
+  $("set-voice-used").textContent = `이 브라우저에서 이번 달에 음성으로 보낸 글자: ${sent.toLocaleString("ko-KR")}자 (Eleven v3·v4 정가로 약 $${(sent * 0.00008).toFixed(2)}).`;
   $("set-voice-note").textContent = `음성이 지정된 캐릭터는 ${voice.presetCount}명입니다. 한 번 만든 음성은 이 브라우저에 보관해서, 다시 들을 때는 사용량이 들지 않습니다.`;
   $("set-voice-forget-note").textContent = "";
   fillVoiceModels();
@@ -747,6 +753,7 @@ $("set-save").onclick = () => {
     voiceWhen: $("set-voice-when").value || "auto",
     voiceModel: $("set-voice-model").value || voice.DEFAULT_VOICE_MODEL,
     voiceLanguage: $("set-voice-lang").value,
+    voiceCue: $("set-voice-cue").value,
     voiceAll: $("set-voice-all").value,
     voiceAllName: $("set-voice-all").value ? $("set-voice-all").selectedOptions[0]?.textContent.replace(/ \([^()]*\)$/, "") || "" : "",
     translationModel: $("set-voice-translator").value,
@@ -805,6 +812,8 @@ $("set-voice-models").onclick = async () => {
     state.settings.voiceModel = $("set-voice-model").value || state.settings.voiceModel;
     fillVoiceModels();
     note.textContent = `음성 모델 ${models.length}개를 불러왔습니다. 키가 정상입니다.`;
+    const plan = await voice.subscription({ xiKey, xiBase: $("set-xi-base").value.trim() });
+    if (plan) note.textContent += ` 이번 기간 크레딧: ${plan.used.toLocaleString("ko-KR")} / ${plan.limit.toLocaleString("ko-KR")} 사용${plan.tier ? ` (${plan.tier} 플랜)` : ""}.`;
   } catch (err) {
     note.textContent = err instanceof TypeError ? "ElevenLabs에 연결하지 못했습니다." : err.message;
   }
@@ -843,6 +852,8 @@ function drawVoice() {
           : `지금: 캐릭터별 지정 음성 (${now.id})`;
   $("voice-mine").value = "";
   $("voice-style").value = now?.style ?? (typeof own?.style === "string" ? own.style : "");
+  const cue = now ? voice.cueFor(state.settings, now, $("voice-mood").value || undefined) : "";
+  $("voice-cue-now").textContent = now ? (cue ? `지금 대사 앞에 붙는 지시: ${cue} (${cue.length + 1}자)` : "지금 대사 앞에 붙는 지시: 없음") : "";
   $("voice-reset").disabled = !own;
   $("voice-off").disabled = !!own?.off || (!now && !own);
   $("voice-test").disabled = !now || !state.settings.xiKey;
@@ -910,6 +921,7 @@ $("voice-mine").onchange = () => {
   setVoice($("voice-char").value, { id, name: picked.name, off: undefined });
   voiceNote(`'${picked.name}' 음성으로 바꿨습니다.`);
 };
+$("voice-mood").onchange = () => drawVoice();
 $("voice-style-save").onclick = () => {
   setVoice($("voice-char").value, { style: $("voice-style").value.replace(/\s+/g, " ").trim() });
   voiceNote("말투 지시를 저장했습니다.");
