@@ -1,10 +1,10 @@
 // The page: sessions, the chat log, the dialogs.
 
-import * as data from "./data.js?v=762ddefea7";
-import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=762ddefea7";
-import FACES from "./faces.js?v=762ddefea7";
-import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=762ddefea7";
-import * as voice from "./voice.js?v=762ddefea7";
+import * as data from "./data.js?v=73907de7ed";
+import { buildSystem, buildFreeSystem, directorNote, findCharacter } from "./prompt.js?v=73907de7ed";
+import FACES from "./faces.js?v=73907de7ed";
+import { makeClient, listModels, runTurn, explain, DEFAULT_MODEL } from "./api.js?v=73907de7ed";
+import * as voice from "./voice.js?v=73907de7ed";
 
 const $ = (id) => document.getElementById(id);
 // free.html: no character data and no lookups; the user writes the whole setup.

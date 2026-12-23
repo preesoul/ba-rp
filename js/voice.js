@@ -5,8 +5,8 @@
 // square brackets opens it to say how they speak. Only the words they say are
 // read, never actions or narration. Nobody's recorded voice is cloned.
 
-import VOICES from "./voices.js?v=762ddefea7";
-import { makeClient, NO_EFFORT } from "./api.js?v=762ddefea7";
+import VOICES from "./voices.js?v=73907de7ed";
+import { makeClient, NO_EFFORT } from "./api.js?v=73907de7ed";
 
 const API = "https://api.elevenlabs.io";
 export const LIBRARY_URL = "https://elevenlabs.io/app/voice-library";

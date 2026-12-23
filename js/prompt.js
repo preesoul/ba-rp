@@ -1,6 +1,6 @@
 // Builds a session's system prompt and defines the lookups the model can call.
 
-import * as data from "./data.js?v=762ddefea7";
+import * as data from "./data.js?v=73907de7ed";
 
 const TEACHER = "선생님";
 const CHATTY = new Set(["로비", "인연", "생일", "시즌 인사", "카페"]);
